@@ -53,6 +53,11 @@ Feature: OpenRouter client
     Then the transport received exactly 2 requests
     And the result content is '{"label":"UNKNOWN","confidence_score":0.0}'
 
+  Scenario: A timeout abort is not retried
+    When the transport throws an error named "TimeoutError" once
+    Then an error named "TimeoutError" is thrown
+    And the transport received exactly 1 request
+
   Scenario: Session budget is checked before a request
     Given a session budget of 0.01 usd
     And the session already spent 0.0101 usd

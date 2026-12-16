@@ -82,6 +82,9 @@ function makeTransport (script) {
     if (step.kind === 'network-error') {
       throw new Error(step.message)
     }
+    if (step.kind === 'named-error') {
+      throw Object.assign(new Error(step.name), { name: step.name })
+    }
     return new Response(JSON.stringify(step.body), {
       status: 200,
       headers: { 'content-type': 'application/json' }
@@ -296,6 +299,28 @@ When('the transport throws {string} once and then a successful completion', asyn
   }
 })
 
+When('the transport throws an error named {string} once', async function (name) {
+  this.transport = makeTransport([
+    { kind: 'named-error', name },
+    { kind: 'ok', body: SUCCESS_BODY }
+  ])
+  this.client = createOpenRouterClient({
+    apiKey: 'sk-or-v1-test',
+    fetchImpl: this.transport,
+    sleep: async (ms) => { this.sleeps.push(ms) }
+  })
+  try {
+    this.lastResult = await this.client.chat({
+      model: 'z-ai/glm-5.3-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 2000,
+      temperature: 0
+    })
+  } catch (err) {
+    this.lastError = err
+  }
+})
+
 When('the client attempts another chat request', async function () {
   try {
     this.lastResult = await this.client.chat({
@@ -337,6 +362,11 @@ Then('the result content is null', function () {
 
 Then('no error is thrown', function () {
   assert.strictEqual(this.lastError, null)
+})
+
+Then('an error named {string} is thrown', function (name) {
+  assert.ok(this.lastError, 'expected an error but none was thrown')
+  assert.strictEqual(this.lastError.name, name)
 })
 
 Then('the result finish reason is {string}', function (reason) {

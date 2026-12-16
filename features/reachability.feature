@@ -53,8 +53,13 @@ Feature: Reachability evidence for triage agents
 
   Scenario: Reach tool reports opengrep taint mode for scanner-confirmed rules
     Given the reach tool is configured with opengrep rule modes
-    When the reach tool runs with file "repo/src/A.java" line 4 and rule "x-ssti"
+    When the reach tool runs with file "x-ssti" line 4 and rule "x-ssti"
     Then the tool output contains "rule x-ssti: scanner taint (source->sink confirmed by scanner)"
+
+  Scenario: Reach tool refuses paths outside the repo root
+    Given the reach tool is configured
+    When the reach tool runs with file "../../etc/passwd" line 1 and rule "java-ssrf"
+    Then the tool fails with error "path outside repo root"
 
   Scenario: Opengrep rule modes are loaded from rule YAML files
     Given an opengrep rules directory with taint and search rules

@@ -26,7 +26,8 @@ Then('the reviewdog script calls the triage filter for {string} before post-find
 
 Then('the triage filter call is fail-open', function () {
   const script = fs.readFileSync('assets/reviewdog.sh', 'utf8')
-  assert.ok(script.includes('triage-filter.sh" "$runner" "$SCRIPTPATH/$runner.log" || true'), 'triage filter call must be fail-open')
+  assert.ok(script.includes('triage-filter.sh" "$runner" "$runner.log" || true'), 'triage filter call must be fail-open')
+  assert.ok(!script.includes('"$SCRIPTPATH/$runner.log"'), 'triage filter must read the cwd-relative log, not a nonexistent SCRIPTPATH copy')
 })
 
 Then('the triage filter wrapper has the executable bit set', function () {

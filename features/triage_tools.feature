@@ -23,6 +23,32 @@ Feature: Harness tool registry
     When the view tool runs with file "missing.java"
     Then the tool fails with error "file not found"
 
+  Scenario: View refuses paths outside the repo root
+    When the view tool runs with file "../../etc/passwd"
+    Then the tool fails with error "path outside repo root"
+
+  Scenario: View refuses a symlink that escapes the repo root
+    Given a symlink "app/secret" pointing at "/etc/passwd"
+    When the view tool runs with file "app/secret"
+    Then the tool fails with error "path outside repo root"
+
+  Scenario: View refuses absolute paths
+    When the view tool runs with file "/etc/passwd"
+    Then the tool fails with error "path outside repo root"
+
+  Scenario: Grep refuses patterns that escape the repo root
+    When the grep tool runs with pattern "root" and glob "../../etc/**"
+    Then the tool fails with error "path outside repo root"
+
+  Scenario: Grep skips a symlink that escapes the repo root
+    Given a symlink "app/secret" pointing at "/etc/passwd"
+    When the grep tool runs with pattern "root" and glob "**"
+    Then the tool output does not contain "etc/passwd"
+
+  Scenario: Find refuses globs outside the repo root
+    When the find tool runs with pattern "../../etc/**"
+    Then the tool fails with error "path outside repo root"
+
   Scenario: Grep finds pattern matches across files
     When the grep tool runs with pattern "escape"
     Then the tool output contains "/repo/src/Util.java:1: String escape"
@@ -104,17 +130,3 @@ Feature: Harness tool registry
   Scenario: The glob helper rejects extension mismatch
     When the glob helper matches "src/**/*.java" against "src/App.txt"
     Then the glob result is "false"
-
-  Scenario Outline: Source path guard allows only source extensions
-    When the source path guard checks "<path>"
-    Then the guard verdict is "<allowed>"
-
-    Examples:
-      | path               | allowed |
-      | src/App.java       | true    |
-      | app.py             | true    |
-      | config.properties  | true    |
-      | pkg/File.scala     | true    |
-      | src/readme.md      | true    |
-      | binary.so          | false   |
-      | data/notebook.ipynb | false  |

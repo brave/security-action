@@ -132,7 +132,3 @@ Then('the tool fails with error containing {string}', function (needle) {
   assert.equal(res.ok, false)
   assert.ok(res.error.includes(needle), `expected error to contain ${needle}, got ${res.error}`)
 })
-
-Then('the tool output length is {int}', function (len) {
-  assert.equal(this.params.toolResult.output.length, len)
-})

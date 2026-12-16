@@ -7,6 +7,12 @@ import { fileURLToPath } from 'url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
+// POSIX single-quote a path for inline shell use (JSON.stringify emits
+// double quotes, which the shell does not treat as quoting on their own).
+function shellQuote (p) {
+  return "'" + String(p).replace(/'/g, "'\\''") + "'"
+}
+
 function execCommand (command, options = {}) {
   try {
     return execSync(command, {
@@ -464,30 +470,24 @@ export default async function opengrepCompare (options = {}) {
     }
   }
 
-  // Cleanup
+  // Cleanup — unsandboxed on purpose: removing a directory unlinks it from
+  // its parent (/tmp), which the Landlock grant set cannot allow (writeDirs
+  // covers the dir itself, not the parent), so sandbox-wrapped removal fails
+  // with "failed to delete: Permission denied". These are repo-owned paths
+  // the action created; no untrusted input is involved.
   if (currentWorktree) {
     console.log('\nCleaning up current branch worktree...')
-    exec(buildSandboxedCmd({
-      actionPath,
-      cmd: `git worktree remove ${currentWorktree}`,
-      writeDirs: [currentWorktree],
-      git: true
-    }), { cwd: actionPath })
+    exec(`git worktree remove ${shellQuote(currentWorktree)}`, { cwd: actionPath })
   }
 
   if (baseWorktree) {
     console.log('Cleaning up base branch worktree...')
-    exec(buildSandboxedCmd({
-      actionPath,
-      cmd: `git worktree remove ${baseWorktree}`,
-      writeDirs: [baseWorktree],
-      git: true
-    }), { cwd: actionPath })
+    exec(`git worktree remove ${shellQuote(baseWorktree)}`, { cwd: actionPath })
   }
 
   if (shouldCleanup && tempDir) {
     console.log('Cleaning up target repository...')
-    exec(buildSandboxedCmd({ actionPath, cmd: `rm -rf ${tempDir}`, writeDirs: [tempDir] }))
+    exec(`rm -rf ${shellQuote(tempDir)}`)
   }
 
   console.log('\n' + '='.repeat(60))

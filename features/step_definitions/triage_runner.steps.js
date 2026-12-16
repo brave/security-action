@@ -152,6 +152,21 @@ Given('an agentic runner with max turns {int}', function (maxTurns) {
   this.params.mode = 'agentic'
 })
 
+Given('a scripted model that hangs forever', function () {
+  this.chat = ({ signal }) => new Promise((resolve, reject) => {
+    const t = setTimeout(() => resolve({ content: '{"label":"FP"}', usage: {} }), 60_000)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(t)
+      reject(Object.assign(new Error(signal.reason?.message ?? 'aborted'), { name: signal.reason?.name ?? 'AbortError' }))
+    })
+  })
+})
+
+Given('an agentic runner with a {float} ms per-case wall clock', function (ms) {
+  this.params.mode = 'agentic'
+  this.params.timeoutPerCaseMs = ms
+})
+
 Given('a scripted model that calls reach then done', function () {
   this.params.chatCalls = []
   this.chat = async ({ messages }) => {
@@ -294,7 +309,8 @@ When('the runner executes the queue', async function () {
     readdirSync: (dir) => {
       if (dir !== '/repo') throw new Error(`not a directory: ${dir}`)
       return ['src']
-    }
+    },
+    realpathSync: (p) => p
   })
   const origChat = this.chat
   const wrappedChat = async (arg) => {
@@ -313,6 +329,7 @@ When('the runner executes the queue', async function () {
     makeReach: this.params.makeReach ?? null,
     makeExec: this.params.makeExec ?? null,
     websearch: this.params.websearch ?? null,
+    timeoutPerCaseMs: this.params.timeoutPerCaseMs,
     agent: 'swe-agent',
     outPath: this.params.outPath
   })

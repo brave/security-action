@@ -57,10 +57,9 @@ Feature: Triage findings adapter
     And a verdict of label "TP" confidence "high" for cwe "89" has decision "keep"
     And a verdict of label "UNKNOWN" confidence "low" for cwe "89" has decision "annotate"
 
-  Scenario: Findings without cwe metadata are suppressible like allowlisted rules
+  Scenario: Findings without cwe metadata default to annotate
     Given a verdict of label "FP" confidence "high" for cwe "null"
-    Then the policy decision is "suppress"
-    And a verdict of label "FP" confidence "medium" for cwe "null" has decision "annotate"
+    Then the policy decision is "annotate"
     And a verdict of label "TP" confidence "high" for cwe "null" has decision "keep"
 
   Scenario: Policy allowlist is configurable

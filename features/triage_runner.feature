@@ -63,6 +63,14 @@ Feature: Benchmark runner
     Then the run result usage is 150 prompt tokens and 40 completion tokens
     And the run result cost is 0.005 usd
 
+  Scenario: A hung model call is aborted by the per-case wall clock
+    Given a queue with 1 item
+    And a scripted model that hangs forever
+    And an agentic runner with a 10 ms per-case wall clock
+    When the runner executes the queue
+    Then the run yields 1 result
+    And item 1 is UNKNOWN with stop reason "error"
+
   Scenario: Vanilla model error marks the item UNKNOWN
     Given a queue with 1 item
     And a scripted model that raises provider error on item 1

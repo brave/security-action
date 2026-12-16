@@ -95,6 +95,20 @@ Given('a mock model whose first response is a done tool call verdict {string} co
   ])
 })
 
+Given('mock exec outputs {string}', function (output) {
+  const dir = workspace(this)
+  fs.writeFileSync(path.join(dir, 'mock-exec.json'), JSON.stringify([output]))
+})
+
+Given('a mock model whose first response calls exec and second response is a verdict {string} confidence {string} reason {string}', function (label, confidence, reason) {
+  const dir = workspace(this)
+  const verdict = { label, confidence, confidence_score: confidence === 'high' ? 0.9 : 0.5, reason, evidence: [{ file: 'app/x.js', lines: '1', note: 'n' }] }
+  worldMock(dir, [
+    { content: null, finishReason: 'tool_calls', usage: { cost: 0.0001 }, toolCalls: [{ id: 'e1', name: 'exec', arguments: JSON.stringify({ command: 'python3 -c "print(2+2)"' }) }] },
+    { content: null, finishReason: 'tool_calls', usage: { cost: 0.0001 }, toolCalls: [{ id: 'd1', name: 'done', arguments: JSON.stringify(verdict) }] }
+  ])
+})
+
 function worldMock (dir, responses) {
   fs.writeFileSync(path.join(dir, 'mock-chat.json'), JSON.stringify(responses))
 }
@@ -109,6 +123,7 @@ When('the triage filter runs for runner {string}', function (runner) {
     '--workspace', dir
   ]
   if (fs.existsSync(path.join(dir, 'mock-chat.json'))) args.push('--mock-chat', path.join(dir, 'mock-chat.json'))
+  if (fs.existsSync(path.join(dir, 'mock-exec.json'))) args.push('--mock-exec', path.join(dir, 'mock-exec.json'))
   try {
     this.params.run = { stdout: execFileSync('node', args, { encoding: 'utf8', cwd: dir }), code: 0 }
   } catch (err) {
@@ -143,4 +158,14 @@ Then('the filter summary reports {int} triaged', function (n) {
 Then('the filter summary reports {int} suppressed', function (n) {
   const summary = JSON.parse(this.params.run.stdout)
   assert.equal(summary.suppressed, n)
+})
+
+Then('the filter summary reports {int} exec call(s)', function (n) {
+  const summary = JSON.parse(this.params.run.stdout)
+  assert.equal(summary.execCalls, n)
+})
+
+Then('the filter summary cost is {float} usd', function (expected) {
+  const summary = JSON.parse(this.params.run.stdout)
+  assert.ok(Math.abs(summary.cost - expected) < 1e-9, `expected cost ${expected}, got ${summary.cost}`)
 })

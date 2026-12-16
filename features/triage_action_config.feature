@@ -18,7 +18,7 @@ Feature: Triage action config plumbing
     And the triage model is "deepseek/deepseek-v4.1-flash-1017"
     And the triage budget is 2.5 usd
     And the triage max findings is 20
-    And the triage config carries the OPENROUTER_API_KEY env
+    And the triage config has no api key on disk
     And the triage config has no tool cwe list
 
   Scenario: Action defaults carry the benchmark-derived vanilla cwe list
@@ -32,12 +32,18 @@ Feature: Triage action config plumbing
     Then the triage config vanilla cwe list is "22,327"
 
   Scenario: Summaries aggregate into a Slack line
-    Given a capture dir with triage summaries for opengrep and sveltegrep
+    Given a capture dir with triage summaries for several runners
     When the triage summaries are read
-    Then the summary line contains "1 suppressed, 2 annotated"
-    And the summary cost is 0.0004 usd
+    Then the summary line contains "2 suppressed, 3 annotated"
+    And the summary line lists suppressed findings "a.js:7" and "b.js:12"
+    And the summary cost is 0.0005 usd
 
   Scenario: No summaries means no Slack line
     Given an empty capture dir
     When the triage summaries are read
     Then the summary line is empty
+
+  Scenario: The OpenRouter key is scoped to the reviewdog invocation
+    Given the action definition files
+    Then the github-script step env does not carry OPENROUTER_API_KEY
+    And the reviewdog runCommand env carries OPENROUTER_API_KEY from the inputs

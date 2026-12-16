@@ -43,10 +43,11 @@ Given('action options with triage enabled and vanilla cwe list {string}', functi
   }
 })
 
-Given('a capture dir with triage summaries for opengrep and sveltegrep', function () {
+Given('a capture dir with triage summaries for several runners', function () {
   const dir = captureDir(this)
-  fs.writeFileSync(path.join(dir, 'opengrep-triage-summary.json'), JSON.stringify({ triaged: 2, suppressed: 1, annotated: 1, cost: 0.0003, model: 'm' }))
-  fs.writeFileSync(path.join(dir, 'sveltegrep-triage-summary.json'), JSON.stringify({ triaged: 1, suppressed: 0, annotated: 1, cost: 0.0001, model: 'm' }))
+  fs.writeFileSync(path.join(dir, 'opengrep-triage-summary.json'), JSON.stringify({ triaged: 2, suppressed: 1, annotated: 1, cost: 0.0003, model: 'm', suppressedFindings: ['a.js:7'] }))
+  fs.writeFileSync(path.join(dir, 'safesvg-triage-summary.json'), JSON.stringify({ triaged: 1, suppressed: 1, annotated: 0, cost: 0.0002, model: 'm', suppressedFindings: ['b.js:12'] }))
+  fs.writeFileSync(path.join(dir, 'npm-audit-triage-summary.json'), JSON.stringify({ triaged: 4, suppressed: 0, annotated: 2, cost: 0.0, model: 'm', suppressedFindings: [] }))
 })
 
 Given('an empty capture dir', function () {
@@ -89,10 +90,18 @@ Then('the triage max findings is {int}', function (max) {
   assert.equal(this.params.config.maxFindings, max)
 })
 
-Then('the triage config carries the OPENROUTER_API_KEY env', function () {
-  process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY ?? 'sk-test'
-  const config = writeTriageConfig({ captureDir: captureDir(this), options: this.params.options ?? {} })
-  assert.equal(config.apiKey, 'sk-test')
+Then('the triage config has no api key on disk', function () {
+  const prevKey = process.env.OPENROUTER_API_KEY
+  process.env.OPENROUTER_API_KEY = prevKey ?? 'sk-test'
+  try {
+    const config = writeTriageConfig({ captureDir: captureDir(this), options: this.params.options ?? {} })
+    assert.equal(config.apiKey, undefined)
+    const raw = fs.readFileSync(`${captureDir(this)}/triage-config.json`, 'utf8')
+    assert.ok(!raw.includes('sk-test'), 'api key must not be written to the config file')
+  } finally {
+    if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY
+    else process.env.OPENROUTER_API_KEY = prevKey
+  }
 })
 
 Then('the summary line contains {string}', function (needle) {
@@ -103,6 +112,34 @@ Then('the summary cost is {float} usd', function (cost) {
   assert.equal(Math.round(this.params.summaries.cost * 10000) / 10000, cost)
 })
 
+Then('the summary line lists suppressed findings {string} and {string}', function (first, second) {
+  assert.ok(this.params.summaries.line.includes(first), `expected ${first} in ${this.params.summaries.line}`)
+  assert.ok(this.params.summaries.line.includes(second), `expected ${second} in ${this.params.summaries.line}`)
+})
+
 Then('the summary line is empty', function () {
   assert.equal(this.params.summaries.line, '')
+})
+
+Given('the action definition files', function () {
+  this.params.actionSrc = fs.readFileSync('actions/main/action.cjs', 'utf8')
+  this.params.actionYml = fs.readFileSync('actions/main/action.yml', 'utf8')
+})
+
+Then('the github-script step env does not carry OPENROUTER_API_KEY', function () {
+  const envBlock = this.params.actionYml.match(/id: script\n {6}env:\n(.*?)\n {6}with:/s)
+  assert.ok(envBlock, 'github-script step env block not found')
+  assert.ok(!envBlock[1].includes('OPENROUTER_API_KEY'), 'OPENROUTER_API_KEY must not be step-wide env')
+})
+
+Then('the reviewdog runCommand env carries OPENROUTER_API_KEY from the inputs', function () {
+  const src = this.params.actionSrc
+  const lines = src.split('\n')
+  const callIdx = lines.reduce((acc, l, i) => (l.includes('assets/reviewdog.sh`') ? [...acc, i] : acc), [])
+  assert.ok(callIdx.length >= 2, `expected both reviewdog runCommand sites, found ${callIdx.length}`)
+  for (const i of callIdx) {
+    const window = lines.slice(Math.max(0, i - 12), i).join('\n')
+    assert.ok(window.includes('OPENROUTER_API_KEY'), `reviewdog site at line ${i + 1} must set OPENROUTER_API_KEY in its env`)
+    assert.ok(window.includes('inputs.openrouter_api_key'), `reviewdog site at line ${i + 1} must take the key from the action inputs`)
+  }
 })

@@ -1,6 +1,6 @@
 import { Given, When, Then } from '@cucumber/cucumber'
 import assert from 'node:assert/strict'
-import { createToolRegistry, globToRegExp, isSourcePath } from '../../src/triage/harness/tools.js'
+import { createToolRegistry, globToRegExp } from '../../src/triage/harness/tools.js'
 
 Given('a tool registry rooted at {string} with files:', function (root, table) {
   this.params.root = root
@@ -14,7 +14,7 @@ Given('a tool registry rooted at {string} with files:', function (root, table) {
       dir = dir.split('/').slice(0, -1).join('/')
     }
   }
-  this.fsi = makeFsi(root, this.fsFiles, dirs, this.lockedFiles)
+  this.fsi = makeFsi(root, this.fsFiles, dirs, this.lockedFiles, this.symlinks ?? {})
   this.dirs = dirs
   this.registry = createToolRegistry({ root, fsi: this.fsi })
 })
@@ -94,7 +94,14 @@ Given('a file {string} that cannot be read', function (path) {
   this.lockedFiles.add(full)
   this.fsFiles = this.fsFiles ?? {}
   this.fsFiles[full] = 'secret content\nint locked;'
-  this.fsi = makeFsi(this.params.root, this.fsFiles, this.dirs ?? new Set(), this.lockedFiles)
+  this.fsi = makeFsi(this.params.root, this.fsFiles, this.dirs ?? new Set(), this.lockedFiles, this.symlinks ?? {})
+  this.registry = createToolRegistry({ root: this.params.root, fsi: this.fsi })
+})
+
+Given('a symlink {string} pointing at {string}', function (path, target) {
+  this.symlinks = this.symlinks ?? {}
+  this.symlinks[`${this.params.root}/${path}`] = target
+  this.fsi = makeFsi(this.params.root, this.fsFiles ?? {}, this.dirs ?? new Set(), this.lockedFiles, this.symlinks)
   this.registry = createToolRegistry({ root: this.params.root, fsi: this.fsi })
 })
 
@@ -104,14 +111,6 @@ When('the glob helper matches {string} against {string}', function (pattern, can
 
 Then('the glob result is {string}', function (expected) {
   assert.equal(this.params.globResult, expected === 'true')
-})
-
-When('the source path guard checks {string}', function (path) {
-  this.params.guardVerdict = isSourcePath(path)
-})
-
-Then('the guard verdict is {string}', function (expected) {
-  assert.equal(this.params.guardVerdict, expected === 'true')
 })
 
 When('the view tool runs with file {string}', async function (file) {
@@ -158,8 +157,24 @@ Then('the tool fails with error {string}', function (needle) {
   assert.ok(this.params.toolResult.error.includes(needle), `error ${this.params.toolResult.error} should include ${needle}`)
 })
 
-function makeFsi (root, files, dirs, locked) {
+function makeFsi (root, files, dirs, locked, symlinks = {}) {
+  // Resolves a path lexically after following any symlink hop recorded in
+  // symlinks (<path> -> <target>); mirrors realpathSync for the fake fs.
+  const realpath = (p) => {
+    let cur = p
+    for (let i = 0; i < 8; i++) {
+      if (!(cur in symlinks)) break
+      cur = symlinks[cur]
+    }
+    const parts = []
+    for (const seg of cur.split('/')) {
+      if (seg === '..') parts.pop()
+      else if (seg !== '.') parts.push(seg)
+    }
+    return parts.join('/') || '/'
+  }
   return {
+    realpathSync: realpath,
     readFileSync: (path) => {
       if (locked && locked.has(path)) throw new Error(`locked: ${path}`)
       if (!(path in files)) throw new Error(`file not found: ${path}`)

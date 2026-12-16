@@ -642,3 +642,6 @@ nonredist/
 assets/opengrep_rules/generated/nonredist/
 # local scratch (ExpoSE clones, symbolic harnesses)
 /tmp/
+
+# generated from opengrep rules; regen: scripts/kb/opengrep-to-kb.mjs (archive branch: agentic-fp-triage-generated)
+assets/knowledge_base/

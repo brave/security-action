@@ -25,6 +25,34 @@ Feature: Triage log filter
     When the log is filtered by triage verdicts
     Then the log line for "app/keep.js" line 3 is unchanged
 
+  Scenario: Mixed suppress and annotate rewrites one log correctly
+    When the log is filtered by triage verdicts
+    Then the filtered log is exactly:
+      """
+      E:app/db.js:7 SQL query built from string concatenation<br>Source: brave/security-action<br>🤖 triage (glm-5.3-flash): TP/high — user input reaches sink
+      W:app/keep.js:3 Some other warning<br>Source: brave/security-action
+      """
+    And the suppressed count is 1
+    And the annotated count is 1
+
+  Scenario: A suppression never drops a co-located keep
+    Given a triage row for "app/render.js" line 42 with verdict "TP" confidence "high" reason "input is escaped upstream"
+    And a reviewdog log with 3 lines
+    When the log is filtered by triage verdicts
+    Then the log line for "app/render.js" line 42 contains "🤖 triage"
+    And the log line for "app/render.js" line 42 contains "TP/high"
+    And the filtered log has 3 lines
+    And the suppressed count is 0
+    And the annotated count is 2
+
+  Scenario: An untriaged finding on the same location is not hijacked by a triaged row
+    Given a triage row for "app/dup.js" line 9 with message "Unescaped value" verdict "FP" confidence "high" reason "safe"
+    And a reviewdog log with a second finding on "app/dup.js" line 9 with message "Different rule hit"
+    When the log is filtered by triage verdicts
+    Then the "Unescaped value" finding is dropped
+    And the "Different rule hit" finding is unchanged
+    And the suppressed locations are "app/render.js:42"
+
   Scenario: Log lines without a match are kept
     Given a reviewdog log with a malformed line
     When the log is filtered by triage verdicts
@@ -36,3 +64,14 @@ Feature: Triage log filter
     And a reviewdog log with a line for "app/long.js" line 9
     When the log is filtered by triage verdicts
     Then the log line for "app/long.js" line 9 is at most 300 characters
+
+  Scenario: Model reason text cannot break the log line or the markup
+    Given a triage row with a multiline reason for "app/evil.js" line 5:
+      """
+      line one
+      line two --> injected
+      """
+    And a reviewdog log with a line for "app/evil.js" line 5
+    When the log is filtered by triage verdicts
+    Then the filtered log has 1 lines
+    And the log line for "app/evil.js" line 5 contains "line one line two -- > injected"

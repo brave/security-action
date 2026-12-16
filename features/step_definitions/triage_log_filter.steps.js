@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import { applyTriageToLog } from '../../src/triage/logFilter.js'
 import { policyDecision } from '../../src/triage/policy.js'
 
-function row (file, line, label, confidence, reason) {
+function row (file, line, label, confidence, reason, message) {
   return {
     caseId: `javascript/xss/test:${file}:${line}`,
     file,
     line,
     cwe: '79',
+    message,
     verdict: { label, confidence, confidence_score: 0.9, reason, evidence: [{ file, lines: String(line), note: 'n' }] },
     agent: 'glm-5.3-flash'
   }
@@ -22,6 +23,37 @@ Given('a triage row for {string} line {int} with verdict {string} confidence {st
 Given('a triage row for {string} line {int} with verdict {string} confidence {string} reason {string} repeated {int} times', function (file, lineNo, label, confidence, reason, times) {
   this.params.rows = this.params.rows ?? []
   this.params.rows.push(row(file, lineNo, label, confidence, reason.repeat(times)))
+})
+
+Given('a triage row with a multiline reason for {string} line {int}:', function (file, lineNo, reason) {
+  this.params.rows = this.params.rows ?? []
+  this.params.rows.push(row(file, lineNo, 'TP', 'high', reason))
+})
+
+Given('a triage row for {string} line {int} with message {string} verdict {string} confidence {string} reason {string}', function (file, lineNo, message, label, confidence, reason) {
+  this.params.rows = this.params.rows ?? []
+  this.params.rows.push(row(file, lineNo, label, confidence, reason, message))
+})
+
+Given('a reviewdog log with a second finding on {string} line {int} with message {string}', function (file, lineNo, message) {
+  this.params.logLines = [
+    'E:app/render.js:42 Unescaped value rendered into HTML<br>Source: brave/security-action',
+    `E:${file}:${lineNo} ${message}<br>Source: brave/security-action`
+  ]
+})
+
+Then('the {string} finding is dropped', function (message) {
+  assert.ok(this.params.filtered.lines.every((l) => !l.includes(message)), `expected line with ${message} dropped`)
+})
+
+Then('the {string} finding is unchanged', function (message) {
+  const line = this.params.filtered.lines.find((l) => l.includes(message))
+  assert.ok(line, `expected line with ${message} kept`)
+  assert.ok(!line.includes('🤖 triage'), `expected ${message} without a triage note`)
+})
+
+Then('the suppressed locations are {string}', function (expected) {
+  assert.deepEqual(this.params.filtered.suppressedLocations, [expected])
 })
 
 Given('a reviewdog log with 3 lines', function () {
@@ -80,6 +112,10 @@ Then('the log line for {string} line {int} is at most {int} characters', functio
 
 Then('the log line {string} is kept', function (needle) {
   assert.ok(this.params.filtered.lines.some((l) => l === needle), `expected ${needle} kept`)
+})
+
+Then('the filtered log is exactly:', function (expected) {
+  assert.deepEqual(this.params.filtered.lines, expected.split('\n'))
 })
 
 Then('the suppressed count is {int}', function (n) {
