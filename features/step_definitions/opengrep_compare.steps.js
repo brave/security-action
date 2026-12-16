@@ -211,11 +211,18 @@ Then('the worktrees are cleaned up', function () {
   const commands = this.exec.__recorder.paramsOf('exec').map(p => p.command)
   const removals = commands.filter(c => c.includes('git worktree remove'))
   assert.equal(removals.length, 2, `expected 2 worktree removals, got: ${commands.join(' | ')}`)
+  for (const c of removals) {
+    assert.ok(!c.includes('with-sandbox.sh'), `worktree removal must run unsandboxed (removing the dir needs parent-write, Landlock denies): ${c}`)
+  }
 })
 
 Then('the target repository clone is removed', function () {
   const commands = this.exec.__recorder.paramsOf('exec').map(p => p.command)
-  assert.ok(commands.some(c => c.includes(`rm -rf ${this.clonedDir || ''}`)) || commands.some(c => c.includes('rm -rf /tmp/opengrep-scan-')), 'expected the clone directory to be removed')
+  const removals = commands.filter(c => c.includes(`rm -rf ${this.clonedDir || ''}`) || c.includes('rm -rf /tmp/opengrep-scan-'))
+  assert.ok(removals.length > 0, 'expected the clone directory to be removed')
+  for (const c of removals) {
+    assert.ok(!c.includes('with-sandbox.sh'), `clone removal must run unsandboxed (removing the dir needs parent-write, Landlock denies): ${c}`)
+  }
 })
 
 Then('the finding path for rule {string} is {string}', function (ruleId, expectedPath) {
