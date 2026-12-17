@@ -130,3 +130,18 @@ Feature: Harness tool registry
   Scenario: The glob helper rejects extension mismatch
     When the glob helper matches "src/**/*.java" against "src/App.txt"
     Then the glob result is "false"
+
+  Scenario: Grep rejects patterns that are too long
+    When the grep tool runs with a pattern longer than 256 chars
+    Then the tool fails with error "grep pattern too long (max 256 chars)"
+
+  Scenario: Grep rejects invalid regexes
+    When the grep tool runs with pattern "((("
+    Then the tool fails with error "invalid regex"
+
+  Scenario: Grep skips oversized files
+    Given a file "src/big.js" containing "needle" padded with 2 megabytes
+    And a file "src/small.js" containing "needle"
+    When the grep tool runs with pattern "needle" and glob "**"
+    Then the tool output contains "src/small.js"
+    And the tool output does not contain "src/big.js"

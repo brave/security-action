@@ -30,17 +30,30 @@ export async function runBenchmark ({
   agent = 'swe-agent',
   outPath = null,
   onResult = null,
-  timeoutPerCaseMs = 0
+  timeoutPerCaseMs = 0,
+  totalTimeoutMs = 0
 }) {
   let spend = initialSpendUsd
   const results = []
+  const deadlineAt = totalTimeoutMs > 0 ? Date.now() + totalTimeoutMs : null
 
   for (const item of queue.items) {
     const fsi = makeFsi ? makeFsi(item.repoRoot) : null
-    const signal = timeoutPerCaseMs > 0 ? AbortSignal.timeout(timeoutPerCaseMs) : null
+    const remainingMs = deadlineAt ? Math.max(0, deadlineAt - Date.now()) : Infinity
+    const caseCapMs = timeoutPerCaseMs > 0
+      ? Math.min(timeoutPerCaseMs, remainingMs)
+      : (Number.isFinite(remainingMs) ? remainingMs : 0)
 
     let outcome
-    if (spend >= budgetUsd) {
+    if (deadlineAt && caseCapMs < 1) {
+      outcome = {
+        verdict: unknownVerdict({ caseId: item.caseId, agent, reason: 'wall-clock budget reached before this item' }),
+        stopped: 'wall-clock',
+        turns: 0,
+        toolCalls: 0,
+        usage: { promptTokens: 0, completionTokens: 0, cost: 0 }
+      }
+    } else if (spend >= budgetUsd) {
       outcome = {
         verdict: unknownVerdict({ caseId: item.caseId, agent, reason: 'budget exhausted: session budget reached before this item' }),
         stopped: 'budget',
@@ -48,22 +61,25 @@ export async function runBenchmark ({
         toolCalls: 0,
         usage: { promptTokens: 0, completionTokens: 0, cost: 0 }
       }
-    } else if (mode === 'vanilla') {
-      outcome = await runVanilla({ chat, model, item, agent, caseId: item.caseId, fsi, signal })
     } else {
-      const reach = makeReach ? makeReach(item) : null
-      const exec = makeExec ? makeExec(item) : null
-      const tools = createToolRegistry({ root: item.repoRoot, fsi, reach, exec, search: websearch })
-      const task = formatTask({
-        caseJson: item.caseJson,
-        repoRoot: item.repoRoot,
-        readFile: fsi ? fsi.readFileSync : () => { throw new Error('no fs') },
-        agent,
-        tools
-      })
-      outcome = await runAgent({
-        chat, model, task, caseId: item.caseId, agent, tools, maxTurns, signal
-      })
+      const signal = caseCapMs > 0 ? AbortSignal.timeout(caseCapMs) : null
+      if (mode === 'vanilla') {
+        outcome = await runVanilla({ chat, model, item, agent, caseId: item.caseId, fsi, signal })
+      } else {
+        const reach = makeReach ? makeReach(item) : null
+        const exec = makeExec ? makeExec(item) : null
+        const tools = createToolRegistry({ root: item.repoRoot, fsi, reach, exec, search: websearch })
+        const task = formatTask({
+          caseJson: item.caseJson,
+          repoRoot: item.repoRoot,
+          readFile: fsi ? fsi.readFileSync : () => { throw new Error('no fs') },
+          agent,
+          tools
+        })
+        outcome = await runAgent({
+          chat, model, task, caseId: item.caseId, agent, tools, maxTurns, signal
+        })
+      }
     }
 
     spend += outcome.usage?.cost ?? 0

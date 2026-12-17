@@ -56,10 +56,12 @@ export function applyTriageToLog (logLines, triageRows) {
 function note (row) {
   const v = row.verdict ?? {}
   // Model-supplied reason text must not break the single-line log format or
-  // the `<!-- ... -->` metadata markup: newlines would inject log lines and
-  // a bare '-->' could close the comment early.
+  // the `<!-- ... -->` metadata markup: newlines would inject log lines,
+  // a bare '-->' could close the comment early, and '](' would render an
+  // attacker-controlled markdown link in the PR annotation.
   const reason = String(v.reason ?? '')
     .replace(/-->/g, '-- >')
+    .replace(/\]\(/g, '] (')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, MAX_ANNOTATION_CHARS)

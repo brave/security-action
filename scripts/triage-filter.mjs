@@ -140,6 +140,7 @@ async function main () {
     maxTurns: 16,
     budgetUsd: config.budgetUsd ?? 1,
     timeoutPerCaseMs: 5 * 60 * 1000,
+    totalTimeoutMs: 20 * 60 * 1000,
     makeFsi,
     makeExec: () => exec,
     agent: 'swe-agent'
@@ -152,6 +153,7 @@ async function main () {
       mode: 'vanilla',
       budgetUsd: config.budgetUsd ?? 1,
       timeoutPerCaseMs: 5 * 60 * 1000,
+      totalTimeoutMs: 20 * 60 * 1000,
       initialSpendUsd: totalSpendUsd,
       makeFsi,
       agent: 'llm'

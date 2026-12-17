@@ -16,6 +16,13 @@ Feature: Triage findings adapter
     When the log lines are converted to a triage queue
     Then item 1 has case id "javascript/xss/render:app/render.js:42"
 
+  Scenario: Duplicate findings at the same location keep distinct case ids
+    Given an enriched reviewdog log with two identical findings on one line
+    When the log lines are converted to a triage queue
+    Then the findings queue has 2 items
+    And item 1 has case id "javascript/xss/render:app/render.js:42"
+    And item 2 has case id "javascript/xss/render:app/render.js:42#2"
+
   Scenario: Case json carries the finding for the task formatter
     When the log lines are converted to a triage queue
     Then item 1 raw output has 1 result

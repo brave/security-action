@@ -143,3 +143,11 @@ Then('the reviewdog runCommand env carries OPENROUTER_API_KEY from the inputs', 
     assert.ok(window.includes('inputs.openrouter_api_key'), `reviewdog site at line ${i + 1} must take the key from the action inputs`)
   }
 })
+
+Then('the reviewdog script scopes the key to the triage filter only', function () {
+  const sh = fs.readFileSync('assets/reviewdog.sh', 'utf8')
+  const capture = 'TRIAGE_KEY="${' + 'OPENROUTER_API_KEY:-}"'
+  assert.ok(sh.includes(capture), 'key must be captured before runner children spawn')
+  assert.ok(sh.includes('unset OPENROUTER_API_KEY'), 'key must be unset from the runner environment')
+  assert.ok(/OPENROUTER_API_KEY="\$TRIAGE_KEY" .*triage-filter\.sh/.test(sh), 'key must be passed inline to triage-filter.sh only')
+})

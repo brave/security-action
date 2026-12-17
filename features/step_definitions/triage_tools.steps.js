@@ -125,6 +125,24 @@ When('the grep tool runs with pattern {string}', async function (pattern) {
   this.params.toolResult = await this.registry.run('grep', { pattern })
 })
 
+When('the grep tool runs with a pattern longer than {int} chars', async function (n) {
+  this.params.toolResult = await this.registry.run('grep', { pattern: 'x'.repeat(n + 1) })
+})
+
+Given('a file {string} containing {string} padded with {int} megabytes', function (file, marker, mb) {
+  this.fsFiles = this.fsFiles ?? {}
+  this.fsFiles[`${this.params.root}/${file}`] = `${marker}\n${'x'.repeat(mb * 1024 * 1024)}`
+  this.fsi = makeFsi(this.params.root, this.fsFiles, this.dirs ?? new Set(), this.lockedFiles, this.symlinks ?? {})
+  this.registry = createToolRegistry({ root: this.params.root, fsi: this.fsi })
+})
+
+Given('a file {string} containing {string}', function (file, content) {
+  this.fsFiles = this.fsFiles ?? {}
+  this.fsFiles[`${this.params.root}/${file}`] = content
+  this.fsi = makeFsi(this.params.root, this.fsFiles, this.dirs ?? new Set(), this.lockedFiles, this.symlinks ?? {})
+  this.registry = createToolRegistry({ root: this.params.root, fsi: this.fsi })
+})
+
 When('the grep tool runs with pattern {string} and glob {string}', async function (pattern, glob) {
   this.params.toolResult = await this.registry.run('grep', { pattern, glob })
 })

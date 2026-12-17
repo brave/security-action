@@ -47,3 +47,4 @@ Feature: Triage action config plumbing
     Given the action definition files
     Then the github-script step env does not carry OPENROUTER_API_KEY
     And the reviewdog runCommand env carries OPENROUTER_API_KEY from the inputs
+    And the reviewdog script scopes the key to the triage filter only

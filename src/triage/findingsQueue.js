@@ -21,6 +21,7 @@ const META_RE = /<!-- Category: ([^,>]*), CWE: (.*?), Rule: ([^ >]*) -->/
 export function logLinesToQueue (logLines, { repoRoot, scanRoot = '.', runner = 'opengrep' } = {}) {
   const items = []
   const skipped = []
+  const idSeen = new Map()
   const lines = Array.isArray(logLines) ? logLines : String(logLines).split('\n')
   for (const raw of lines) {
     if (raw.trim() === '') continue
@@ -36,9 +37,13 @@ export function logLinesToQueue (logLines, { repoRoot, scanRoot = '.', runner = 
     const line = Number(lineNo)
     // strip the reviewdog line markup: message is cut at the Source comment
     const cleanMessage = message.split('<br><br>Source:')[0]
+    // dedupe case ids within one log: two findings may share rule+file+line;
+    // a second occurrence gets a #n suffix so no verdict overwrites another
+    const baseId = `${rule}:${filePath}:${line}`
+    const seen = idSeen.get(baseId) ?? 0
+    idSeen.set(baseId, seen + 1)
     const caseJson = {
-      case_id: `${rule}:${filePath}:${line}`,
-      folder_root: repoRoot,
+      case_id: seen === 0 ? baseId : `${baseId}#${seen + 1}`,
       scan_root: scanRoot,
       tool: [rule],
       file: filePath,

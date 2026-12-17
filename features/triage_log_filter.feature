@@ -65,6 +65,12 @@ Feature: Triage log filter
     When the log is filtered by triage verdicts
     Then the log line for "app/long.js" line 9 is at most 300 characters
 
+  Scenario: Model reason cannot inject a markdown link
+    Given a triage row for "app/link.js" line 3 with verdict "TP" confidence "high" reason "see [docs](http://evil.example)"
+    And a reviewdog log with a line for "app/link.js" line 3
+    When the log is filtered by triage verdicts
+    Then the triage note does not contain "]("
+
   Scenario: Model reason text cannot break the log line or the markup
     Given a triage row with a multiline reason for "app/evil.js" line 5:
       """

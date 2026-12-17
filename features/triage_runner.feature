@@ -71,6 +71,16 @@ Feature: Benchmark runner
     Then the run yields 1 result
     And item 1 is UNKNOWN with stop reason "error"
 
+  Scenario: Items past the total wall clock are skipped
+    Given a queue with 3 items
+    And a scripted model that answers after 100 ms
+    And an agentic runner with a 120 ms total wall clock
+    When the runner executes the queue
+    Then the run yields 3 results
+    And item 1 has stop reason "done"
+    And item 2 has stop reason "error"
+    And item 3 has stop reason "wall-clock"
+
   Scenario: Vanilla model error marks the item UNKNOWN
     Given a queue with 1 item
     And a scripted model that raises provider error on item 1

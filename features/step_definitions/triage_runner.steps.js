@@ -167,6 +167,24 @@ Given('an agentic runner with a {float} ms per-case wall clock', function (ms) {
   this.params.timeoutPerCaseMs = ms
 })
 
+Given('an agentic runner with a {float} ms total wall clock', function (ms) {
+  this.params.mode = 'agentic'
+  this.params.totalTimeoutMs = ms
+})
+
+Given('a scripted model that answers after {int} ms', function (ms) {
+  this.chat = async ({ signal }) => {
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(resolve, ms)
+      signal?.addEventListener('abort', () => {
+        clearTimeout(t)
+        reject(Object.assign(new Error(signal.reason?.message ?? 'aborted'), { name: signal.reason?.name ?? 'AbortError' }))
+      })
+    })
+    return { content: null, finishReason: 'tool_calls', usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0 }, toolCalls: [{ id: 'd1', name: 'done', arguments: JSON.stringify({ label: 'FP', confidence: 'high', confidence_score: 1, reason: 'ok', evidence: [{ file: 'app/x.js', lines: '1', note: 'n' }] }) }] }
+  }
+})
+
 Given('a scripted model that calls reach then done', function () {
   this.params.chatCalls = []
   this.chat = async ({ messages }) => {
@@ -313,6 +331,7 @@ When('the runner executes the queue', async function () {
     realpathSync: (p) => p
   })
   const origChat = this.chat
+  this.params.chatCalls ??= []
   const wrappedChat = async (arg) => {
     if (this.params.chatCalls.length === 0) this.params.firstRequestBody = JSON.stringify(arg.messages)
     return origChat(arg)
@@ -329,7 +348,8 @@ When('the runner executes the queue', async function () {
     makeReach: this.params.makeReach ?? null,
     makeExec: this.params.makeExec ?? null,
     websearch: this.params.websearch ?? null,
-    timeoutPerCaseMs: this.params.timeoutPerCaseMs,
+    timeoutPerCaseMs: this.params.timeoutPerCaseMs ?? 0,
+    totalTimeoutMs: this.params.totalTimeoutMs ?? 0,
     agent: 'swe-agent',
     outPath: this.params.outPath
   })
@@ -353,6 +373,10 @@ Then('exactly {int} model request(s) made', function (n) {
 
 Then('the result verdict label is {string}', function (label) {
   assert.equal(this.params.run.results[0].verdict.label, label)
+})
+
+Then('item {int} has stop reason {string}', function (itemNo, stopped) {
+  assert.equal(this.params.run.results[itemNo - 1].stopped, stopped)
 })
 
 Then('item {int} is UNKNOWN with stop reason {string}', function (itemNo, stopped) {

@@ -106,7 +106,14 @@ export function createToolRegistry ({ root, fsi, exec = null, search = null, rea
       // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp —
       // the pattern is the model-supplied grep argument; a dynamic RegExp
       // is exactly what the grep tool provides.
-      const re = new RegExp(args.pattern)
+      const pat = String(args.pattern ?? '')
+      if (pat.length > 256) throw new Error('grep pattern too long (max 256 chars)')
+      let re
+      try {
+        re = new RegExp(pat)
+      } catch (err) {
+        throw new Error(`invalid regex: ${err.message}`)
+      }
       const globRe = args.glob ? globToRegExp(safeRel(args.glob)) : null
       const matches = []
       for (const path of listFiles(root)) {
@@ -119,6 +126,8 @@ export function createToolRegistry ({ root, fsi, exec = null, search = null, rea
         } catch {
           continue
         }
+        // a multi-megabyte blob starves the sync loop; grep is for source
+        if (String(content).length > 1_000_000) continue
         const lines = String(content).split('\n')
         for (let i = 0; i < lines.length; i++) {
           if (re.test(lines[i])) {

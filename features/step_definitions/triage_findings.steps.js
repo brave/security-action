@@ -19,6 +19,11 @@ Given('an enriched reviewdog log with a line without metadata', function () {
   this.params.logLines = ['E:package-lock.json:5 Dependency lodash pinned to 4.17.15']
 })
 
+Given('an enriched reviewdog log with two identical findings on one line', function () {
+  const dup = line('app/render.js', 42, 'Unescaped value rendered into HTML', META('CWE-79: Cross-site Scripting', 'javascript/xss/render'))
+  this.params.logLines = [dup, dup]
+})
+
 Given('an enriched reviewdog log with a non-finding line', function () {
   this.params.logLines = [
     line('app/render.js', 42, 'Unescaped value rendered into HTML', META('CWE-79: Cross-site Scripting', 'javascript/xss/render')),

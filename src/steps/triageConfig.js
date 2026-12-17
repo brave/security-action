@@ -30,23 +30,13 @@ export function writeTriageConfig ({ captureDir, options }) {
  * aggregate them into a Slack-ready one-liner. Empty string when the
  * triage stage did not run or triaged nothing.
  */
-export function readTriageSummaries ({ captureDir, runners }) {
+export function readTriageSummaries ({ captureDir }) {
   const summaries = []
-  if (runners) {
-    for (const runner of runners) {
-      try {
-        summaries.push(JSON.parse(fs.readFileSync(`${captureDir}/${runner}-triage-summary.json`, 'utf8')))
-      } catch {
-        // runner without a triage summary (not run, disabled, or fail-open)
-      }
-    }
-  } else {
-    for (const name of fs.readdirSync(captureDir).filter((n) => n.endsWith('-triage-summary.json')).sort()) {
-      try {
-        summaries.push(JSON.parse(fs.readFileSync(`${captureDir}/${name}`, 'utf8')))
-      } catch {
-        // unreadable summary — skip it, the runner fails open
-      }
+  for (const name of fs.readdirSync(captureDir).filter((n) => n.endsWith('-triage-summary.json')).sort()) {
+    try {
+      summaries.push(JSON.parse(fs.readFileSync(`${captureDir}/${name}`, 'utf8')))
+    } catch {
+      // unreadable summary — skip it, the runner fails open
     }
   }
   const suppressed = summaries.reduce((acc, s) => acc + (s.suppressed ?? 0), 0)

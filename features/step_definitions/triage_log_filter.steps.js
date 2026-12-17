@@ -110,6 +110,12 @@ Then('the log line for {string} line {int} is at most {int} characters', functio
   assert.ok(line && line.length <= max, `expected line length <= ${max}, got ${line ? line.length : 'none'}`)
 })
 
+Then('the triage note does not contain {string}', function (needle) {
+  const noted = this.params.filtered.lines.filter((l) => l.includes('🤖 triage'))
+  assert.ok(noted.length > 0, 'expected a triage note on the filtered log')
+  for (const l of noted) assert.ok(!l.includes(needle), `triage note must not contain ${needle}: ${l}`)
+})
+
 Then('the log line {string} is kept', function (needle) {
   assert.ok(this.params.filtered.lines.some((l) => l === needle), `expected ${needle} kept`)
 })
