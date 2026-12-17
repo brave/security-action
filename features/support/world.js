@@ -14,6 +14,24 @@ defineParameterType({
  * Shared test doubles for BDD step definitions.
  * Factories mirror the inline mock patterns used by the node:test suites.
  */
+
+// The ts a mocked chat.postMessage returns, i.e. the parent post
+// timestamp the reaction assertions compare against.
+export const MOCK_PARENT_TS = '1234.5678'
+
+// Cap every setTimeout started inside `fn` at 1ms: pace() sleeps
+// (1200ms per Slack write) are real-rate-limit logic the flows
+// under test must not actually wait out in BDD runs.
+export async function withCappedTimers (fn) {
+  const orig = globalThis.setTimeout
+  globalThis.setTimeout = (cb, ms) => orig(cb, Math.min(ms, 1))
+  try {
+    return await fn()
+  } finally {
+    globalThis.setTimeout = orig
+  }
+}
+
 export class Recorder {
   constructor () {
     this.calls = []
@@ -50,11 +68,25 @@ export function makeMockSlackWeb ({
   messages = null,
   historyPages = null,
   repliesByTs = {},
-  postMessageResult = { ts: '1234.5678' },
+  postMessageResult = { ts: MOCK_PARENT_TS },
   chatDeleteOk = true,
-  chatDeleteFailFor = []
+  chatDeleteFailFor = [],
+  reactionsAddFailFor = [],
+  reactionsRemoveFailFor = [],
+  reactionsByTs = {}
 } = {}) {
   const rec = new Recorder()
+  // ts -> Set of reaction names currently on that message,
+  // seeded via reactionsByTs and updated by add/remove.
+  const reactionState = new Map(
+    Object.entries(reactionsByTs).map(([ts, names]) => [ts, new Set(names)])
+  )
+  const trackReaction = (ts, name, op) => {
+    const names = reactionState.get(ts) || new Set()
+    if (op === 'add') names.add(name)
+    else names.delete(name)
+    reactionState.set(ts, names)
+  }
   const pages = channelPages.length ? channelPages : [[{ name: 'general', id: 'C001' }]]
   let channelCursor = 0
   let historyCursor = 0
@@ -101,6 +133,45 @@ export function makeMockSlackWeb ({
         }
         return { ok: true }
       }
+    },
+    reactions: {
+      add: async (params) => {
+        rec.record('reactions.add', params)
+        if (reactionsAddFailFor.includes(params.name)) {
+          // Shape mirrors the WebClient's WebAPIPlatformError
+          // thrown on ok:false responses.
+          const err = new Error('An API error occurred: missing_scope')
+          err.data = { ok: false, error: 'missing_scope' }
+          throw err
+        }
+        trackReaction(params.timestamp, params.name, 'add')
+        return { ok: true }
+      },
+      remove: async (params) => {
+        rec.record('reactions.remove', params)
+        if (reactionsRemoveFailFor.includes(params.name)) {
+          // Same shape as the add failure: mirrors the
+          // WebClient's WebAPIPlatformError.
+          const err = new Error('An API error occurred: missing_scope')
+          err.data = { ok: false, error: 'missing_scope' }
+          throw err
+        }
+        trackReaction(params.timestamp, params.name, 'remove')
+        return { ok: true }
+      },
+      // Slack's reactions.get: the parent message's current
+      // reactions, tracked so reconcile clearing only ever
+      // removes what the fixture actually carries.
+      get: async (params) => {
+        rec.record('reactions.get', params)
+        // reactionState stores Sets; Slack's shape is an array
+        // of { name, count } entries.
+        const names = [...(reactionState.get(params.timestamp) || [])]
+        return {
+          ok: true,
+          message: { reactions: names.map(name => ({ name, count: 1 })) }
+        }
+      }
     }
   }
   return web
@@ -120,19 +191,23 @@ export function makeDependabotAlert (n, {
   manifestPath = null,
   cveId = `CVE-2026-000${n}`,
   ghsaId = `GHSA-000${n}`,
-  scope = 'runtime'
+  scope = 'runtime',
+  epss = null,
+  createdAt = null
 } = {}) {
   return {
     number: n,
     html_url: `https://github.com/${repo}/security/dependabot/${n}`,
     severity,
+    created_at: createdAt,
     dependency: { package: { name: pkg }, manifest_path: manifestPath, scope },
     security_advisory: {
       summary,
       description,
       severity,
       cve_id: cveId,
-      ghsa_id: ghsaId
+      ghsa_id: ghsaId,
+      ...(epss == null ? {} : { epss: { percentage: epss, percentile: 0 } })
     },
     security_vulnerability: {
       first_patched_version: { identifier: '1.2.3' }

@@ -63,3 +63,96 @@ export function severityKeysAbove (minlevel) {
     s => Severity[s] >= min
   )
 }
+
+// Alert-age reaction tiers for a nudge thread's parent post:
+// once the repo's oldest qualifying alert has been open longer
+// than 3 weeks the parent carries :exclamation:, past 6 weeks
+// it carries :bangbang: instead (a higher tier supersedes the
+// lower one when a fresh parent is posted; the reconcile's
+// downgrade-only clearing deliberately keeps the lower tier
+// until then). Thresholds are
+// "longer than", so an alert at exactly the boundary stays in
+// the tier below.
+export const AGE_REACTIONS = [
+  { name: 'exclamation', afterDays: 21 },
+  { name: 'bangbang', afterDays: 42 }
+]
+
+// :fire: marks any open critical alert, independent of the
+// alert-age tiers: a parent can carry both.
+export const CRITICAL_REACTION = 'fire'
+
+// :boom: marks an exploited vulnerability: the CVE is in the
+// CISA Known Exploited Vulnerabilities (KEV) catalog, or the
+// advisory's EPSS score (probability of exploitation in the
+// next 30 days) is at or above the threshold. Independent of
+// the other reactions; a parent can carry all three kinds.
+export const BOOM_REACTION = 'boom'
+export const EPSS_BOOM_THRESHOLD = 0.5
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// Reaction emoji name for a repo's open alerts at `now`
+// (defaults to the current time), or null when no tier applies.
+// The oldest alert decides; alerts without a usable created_at
+// are ignored, and a repo where none of the alerts carries a
+// parseable timestamp gets no reaction.
+export function ageReactionForAlerts (alerts, now = new Date()) {
+  const t = new Date(now).getTime()
+  if (!Number.isFinite(t)) return null
+  let oldest = null
+  for (const a of alerts || []) {
+    // null and undefined are both unusable (new Date(null)
+    // would wrongly parse as the 1970 epoch).
+    const raw = a ? a.created_at : null
+    const c = raw == null ? NaN : new Date(raw).getTime()
+    if (!Number.isFinite(c)) continue
+    if (oldest === null || c < oldest) oldest = c
+  }
+  if (oldest === null) return null
+  const ageDays = (t - oldest) / DAY_MS
+  return AGE_REACTIONS
+    .filter(tier => ageDays > tier.afterDays)
+    .pop()?.name ?? null
+}
+
+// Reaction emoji name when any of the repo's open alerts is
+// critical (:fire:), or null. Reads the same severity field
+// the nudge scanner does: the advisory severity, falling back
+// to a top-level one.
+export function criticalReactionForAlerts (alerts) {
+  for (const a of alerts || []) {
+    if (!a) continue
+    if (Severity[a.security_advisory?.severity || a.severity] ===
+      Severity.critical) {
+      return CRITICAL_REACTION
+    }
+  }
+  return null
+}
+
+// Reaction emoji name when any of the repo's open alerts is
+// known exploited (:boom:): its CVE is in the KEV catalog
+// (`kevCves`, fetched via fetchKevCves in exploitedVulns.js)
+// or its EPSS percentage is at or above EPSS_BOOM_THRESHOLD.
+// Advisory epss is the live REST shape
+// {percentage: 0..1 fraction, percentile} — the fraction is
+// compared, not a 0-100 score. Alerts without an EPSS score
+// need the KEV path — advisories without a CVE cannot match
+// the catalog.
+export function exploitedReactionForAlerts (alerts, kevCves = new Set()) {
+  // Explicit null/undefined from a half-wired caller must not
+  // crash the per-repo catch after the thread was posted.
+  const kev = kevCves instanceof Set ? kevCves : new Set()
+  for (const a of alerts || []) {
+    if (!a) continue
+    const advisory = a.security_advisory || {}
+    const cve = advisory.cve_id || a.cve_id
+    if (cve && kev.has(cve)) return BOOM_REACTION
+    const epss = advisory.epss?.percentage
+    if (typeof epss === 'number' && epss >= EPSS_BOOM_THRESHOLD) {
+      return BOOM_REACTION
+    }
+  }
+  return null
+}

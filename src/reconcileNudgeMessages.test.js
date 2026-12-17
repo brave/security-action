@@ -45,6 +45,7 @@ function mockDeleteMessages () {
     channel: '#test',
     dismissedRepos: [],
     debug: false,
+    kevCves: new Set(),
     listSlackMessageRepos: mockListRepos(['org/repo1', 'org/repo2']),
     deleteSlackMessages: del.fn
   })
@@ -76,6 +77,7 @@ console.log('  stale repos get cleaned')
     channel: '#test',
     dismissedRepos: [],
     debug: false,
+    kevCves: new Set(),
     listSlackMessageRepos: mockListRepos(['org/repo1']),
     deleteSlackMessages: del.fn
   })
@@ -105,6 +107,7 @@ console.log('  repos with qualifying alerts are kept')
     channel: '#test',
     dismissedRepos: [],
     debug: false,
+    kevCves: new Set(),
     listSlackMessageRepos: mockListRepos(['org/repo1']),
     deleteSlackMessages: del.fn
   })
@@ -132,6 +135,7 @@ console.log('  hotword alerts are filtered out')
     channel: '#test',
     dismissedRepos: [],
     debug: false,
+    kevCves: new Set(),
     listSlackMessageRepos: mockListRepos(['org/repo1']),
     deleteSlackMessages: del.fn
   })
@@ -153,6 +157,7 @@ console.log('  alerts without patched version are filtered')
     channel: '#test',
     dismissedRepos: ['org/repo1'],
     debug: false,
+    kevCves: new Set(),
     listSlackMessageRepos: mockListRepos([
       'org/repo1', 'org/repo2'
     ]),
@@ -180,6 +185,7 @@ console.log('  already-dismissed repos are excluded')
     channel: '#test',
     dismissedRepos: [],
     debug: false,
+    kevCves: new Set(),
     listSlackMessageRepos: mockListRepos(['org/deleted-repo']),
     deleteSlackMessages: del.fn
   })
@@ -200,6 +206,7 @@ console.log('  API errors keep the message')
     channel: '#test',
     dismissedRepos: [],
     debug: false,
+    kevCves: new Set(),
     listSlackMessageRepos: mockListRepos([]),
     deleteSlackMessages: del.fn
   })
@@ -221,6 +228,7 @@ console.log('  no nudged repos = no work')
   })
   const del = mockDeleteMessages()
   const refreshed = []
+  const injectedNow = new Date('2026-12-15T12:00:00.000Z')
 
   const stale = await reconcileNudgeMessages({
     github,
@@ -228,6 +236,8 @@ console.log('  no nudged repos = no work')
     channel: '#test',
     dismissedRepos: [],
     debug: false,
+    now: injectedNow,
+    kevCves: new Set(),
     listSlackMessageRepos: mockListRepos(['org/repo1']),
     deleteSlackMessages: del.fn,
     refreshNudgeThread: async (opts) => { refreshed.push(opts) }
@@ -238,6 +248,26 @@ console.log('  no nudged repos = no work')
   assert.equal(refreshed.length, 1, 'Should refresh the remaining thread')
   assert.equal(refreshed[0].repoFullName, 'org/repo1')
   assert.equal(refreshed[0].alerts.length, 1)
+  // The injected clock must reach the refresh so stale-reaction
+  // clearing recomputes alert ages against the reconcile's now.
+  assert.equal(refreshed[0].now, injectedNow)
+  // The KEV set must reach it too, so boom clearing matches the
+  // catalog the run started from.
+  const injectedKev = new Set(['CVE-2026-0001'])
+  const stale2 = await reconcileNudgeMessages({
+    github,
+    slackToken: 'xoxb-test',
+    channel: '#test',
+    dismissedRepos: [],
+    debug: false,
+    now: injectedNow,
+    kevCves: injectedKev,
+    listSlackMessageRepos: mockListRepos(['org/repo1']),
+    deleteSlackMessages: del.fn,
+    refreshNudgeThread: async (opts) => { refreshed.push(opts) }
+  })
+  assert.deepEqual(stale2, [])
+  assert.equal(refreshed[1].kevCves, injectedKev)
 }
 console.log('  remaining alerts refresh the thread')
 

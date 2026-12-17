@@ -9,6 +9,8 @@ import {
   severityKeysAbove
 } from './dependabotConstants.js'
 import isoWeekId from './isoWeekId.js'
+import { fetchKevCves } from './exploitedVulns.js'
+import { resetMissingScopeWarning } from './nudgeThread.js'
 
 // Fetch a repo's qualifying open alerts.
 // Returns an array (empty means the nudge message is
@@ -104,9 +106,15 @@ export default async function reconcileNudgeMessages ({
   listSlackMessageRepos,
   deleteSlackMessages,
   refreshNudgeThread = null,
-  now = new Date()
+  now = new Date(),
+  kevCves = null
 }) {
   debug = debug === 'true' || debug === true
+  // Once-per-run warning: reset the module flag at entry so a
+  // long-lived worker (or nudge + reconcile sharing a process)
+  // starts every run with a clean slate instead of inheriting a
+  // missing_scope from an earlier run.
+  resetMissingScopeWarning()
 
   const nudgeUsername = 'dependabot'
 
@@ -129,6 +137,27 @@ export default async function reconcileNudgeMessages ({
     r => !dismissedRepos.includes(r)
   )
 
+  // The reconcile clears stale boom reactions, so it needs the
+  // same exploited-vuln signal the weekly nudge used: fetch the
+  // CISA KEV catalog once per run, best-effort — a failure
+  // degrades to EPSS-only matching, never throws. Callers may
+  // pass a Set to reuse a catalog fetched elsewhere. Lazy: a
+  // run whose repos are all stale never downloads the ~2MB
+  // feed, and the fetch happens once per run (including
+  // failures — an outage must not refetch per repo).
+  let kev = null
+  let kevLoaded = false
+  const loadKev = async () => {
+    if (kevCves instanceof Set) return kevCves
+    // Memoized including failure: an outage must not refetch the
+    // 2MB feed per repo (null means "unknown", not "retry me").
+    if (!kevLoaded) {
+      kev = await fetchKevCves({ debug })
+      kevLoaded = true
+    }
+    return kev
+  }
+
   const staleRepos = []
 
   for (const repoFullName of toReconcile) {
@@ -149,6 +178,8 @@ export default async function reconcileNudgeMessages ({
           alerts,
           debug,
           silent: true,
+          now,
+          kevCves: await loadKev(),
           // Scope to this week's thread: once the ISO week has
           // rolled over, last week's thread must wait untouched
           // for the new week's nudge instead of growing.

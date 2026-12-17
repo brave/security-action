@@ -25,6 +25,7 @@ import {
   findRepoParent,
   postAlertReply,
   postCcReply,
+  postParentReactions,
   PARENT_EVENT_TYPE
 } from './nudgeThread.js'
 import {
@@ -44,6 +45,10 @@ import {
 // @param {string} opts.weekId     - ISO week the nudge is for
 // @param {number} [opts.lookbackDays] - History window for
 //   the duplicate-parent re-check
+// @param {Date} [opts.now]         - Injected clock for the
+//   alert-age reaction; defaults to the current time. Test
+//   fixtures stamp alert created_at against the same instant
+//   so tier boundaries are drift-free.
 // @param {boolean} [opts.debug]
 export default async function postNudgeThreads ({
   web,
@@ -53,9 +58,11 @@ export default async function postNudgeThreads ({
   nudges = [],
   weekId,
   lookbackDays = 7,
+  now = null,
+  kevCves = new Set(),
   debug = false
 }) {
-  for (const { repo, message, cc, total, critical, alerts } of nudges) {
+  for (const { repo, message, cc, total, critical, alerts, kevCves: msgKev } of nudges) {
     try {
       let parent = findRepoParent(messages, repo, weekId)
 
@@ -162,6 +169,26 @@ export default async function postNudgeThreads ({
       // notification and its completion marker.
       await postCcReply(web, channelId, parentTs, cc, repo)
       await pace()
+
+      // Once the thread is complete, mark the alert state on
+      // the parent: exclamation past 3 weeks, bangbang past 6,
+      // fire for any open critical alert, boom for a known-
+      // exploited one. The reactions are best-effort — a
+      // failed write (missing reactions:write scope, rate
+      // limit) is logged and never blocks the cc reply, this
+      // thread, or the next repo. The daily reconcile only
+      // clears what the remaining alerts no longer justify, so
+      // the tier set here holds until next week's thread.
+      // A message may carry its own KEV catalog (the nudge
+      // entrypoint fetches once and stamps every message);
+      // fall back to the run-level option otherwise.
+      const nudgeKev = msgKev instanceof Set ? msgKev : kevCves
+      // The per-add afterEach pace already separates the last
+      // reaction write from the next repo's first write.
+      await postParentReactions(
+        web, channelId, parentTs, alerts,
+        { now: now || undefined, debug, kevCves: nudgeKev, afterEach: () => pace() }
+      )
     } catch (error) {
       console.error(`failed to nudge ${repo}: ${error.message}`)
       if (debug) { console.log(error) }
