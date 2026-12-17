@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'assert'
 import fc from 'fast-check'
-import { Severity, nudgeSeverityForToday, severityKeysAbove } from './dependabotConstants.js'
+import { Severity, ageReactionForAlerts, nudgeSeverityForToday, severityKeysAbove } from './dependabotConstants.js'
 
 const ORDERED = ['low', 'medium', 'high', 'critical']
 const levelArb = fc.constantFrom(...ORDERED)
@@ -56,6 +56,60 @@ test('property: nudge severity is always medium or high', async () => {
     fc.integer({ min: 1, max: 28 }),
     (year, month, day) => {
       assert.ok(['medium', 'high'].includes(nudgeSeverityForToday(new Date(year, month, day))))
+    }
+  ))
+})
+
+// Alert-age reaction: the tier depends only on the age of the
+// oldest open alert and never decreases as alerts get older.
+const now = new Date('2026-12-15T12:00:00.000Z')
+const DAY_MS = 24 * 60 * 60 * 1000
+
+test('property: age reaction is monotone in the alert age', async () => {
+  await fc.assert(fc.asyncProperty(
+    fc.integer({ min: 0, max: 400 }),
+    fc.integer({ min: 0, max: 400 }),
+    (d1, d2) => {
+      const rank = r => (r === null ? 0 : r === 'exclamation' ? 1 : 2)
+      const older = Math.max(d1, d2)
+      const younger = Math.min(d1, d2)
+      const alerts = [
+        { created_at: new Date(now.getTime() - older * DAY_MS).toISOString() },
+        { created_at: new Date(now.getTime() - younger * DAY_MS).toISOString() }
+      ]
+      assert.ok(
+        rank(ageReactionForAlerts(alerts, now)) >=
+        rank(ageReactionForAlerts([alerts[1]], now)),
+        `older alert (${older}d) must not lower the tier`
+      )
+    }
+  ))
+})
+
+test('property: age reaction matches the tier thresholds exactly', async () => {
+  await fc.assert(fc.asyncProperty(
+    fc.integer({ min: 0, max: 400 }),
+    days => {
+      const alerts = [{
+        created_at: new Date(now.getTime() - days * DAY_MS).toISOString()
+      }]
+      const expected =
+        days > 42
+          ? 'bangbang'
+          : days > 21
+            ? 'exclamation'
+            : null
+      assert.equal(ageReactionForAlerts(alerts, now), expected)
+    }
+  ))
+})
+
+test('property: alerts without created_at never produce a reaction', async () => {
+  await fc.assert(fc.asyncProperty(
+    fc.integer({ min: 1, max: 100 }),
+    n => {
+      const alerts = Array.from({ length: n }, () => ({}))
+      assert.equal(ageReactionForAlerts(alerts, now), null)
     }
   ))
 })

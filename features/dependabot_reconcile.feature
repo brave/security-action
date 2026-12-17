@@ -88,3 +88,47 @@ Feature: Dependabot nudge message reconciliation
     And a completed nudge thread for "brave/app" from week "2026-W36" built from 5 alerts
     When reconciling nudge messages
     Then the stale nudge messages are deleted
+
+  Scenario: The reconcile never adds reactions to the parent
+    Given the reconcile runs on 2026-09-01
+    And the repo "brave/app" has 5 open alerts
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When reconciling nudge messages
+    Then the parent carries no alert-age reaction
+
+  Scenario: Stale reactions are cleared during reconciliation
+    Given the reconcile runs on 2026-09-01
+    And the repo "brave/app" has 5 open alerts
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When reconciling nudge messages
+    Then no replies are posted to the thread
+    And the "exclamation" reaction is cleared from the parent
+    And the "bangbang" reaction is cleared from the parent
+    And the "fire" reaction is cleared from the parent
+
+  Scenario: Reactions that still qualify survive reconciliation
+    Given the reconcile runs on 2026-09-01
+    And the repo "brave/app" has a critical alert open for 50 days
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When reconciling nudge messages
+    Then no replies are posted to the thread
+    And the "bangbang" reaction is not removed from the parent
+    And the "fire" reaction is not removed from the parent
+
+  Scenario: A stale boom reaction is cleared during reconciliation
+    Given the reconcile runs on 2026-09-01
+    And the repo "brave/app" has 5 open alerts
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When reconciling nudge messages
+    Then no replies are posted to the thread
+    And the "boom" reaction is cleared from the parent
+
+  Scenario: A qualifying boom reaction survives reconciliation
+    Given the reconcile runs on 2026-09-01
+    And the KEV catalog contains "CVE-2026-0001"
+    And the repo "brave/app" has a critical alert open for 50 days
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When reconciling nudge messages
+    Then no replies are posted to the thread
+    And the "boom" reaction is not removed from the parent
+    And the "fire" reaction is not removed from the parent

@@ -45,7 +45,7 @@ node run.js ./src/dependabotNudge.js --org=brave --singleOutputMessage=true
 
 ## Output
 
-Returns an array of `{ repo, message, cc, total, critical, alerts }` objects (one per repo with alerts), or a single joined Markdown string if `singleOutputMessage` is true. `debug` enables verbose logging and a dry-run without changing the return type.
+Returns an array of `{ repo, message, cc, total, critical, alerts, kevCves }` objects (one per repo with alerts; `kevCves` is the in-memory `Set` of CISA KEV CVEs that drove the `boom` signal — it never survives JSON serialization and is only meaningful within the same process), or a single joined Markdown string if `singleOutputMessage` is true. `debug` enables verbose logging and a dry-run without changing the return type.
 
 ## Prerequisites
 
@@ -58,3 +58,16 @@ Returns an array of `{ repo, message, cc, total, critical, alerts }` objects (on
 - Skips archived and disabled repositories automatically
 - DoS-related advisories are skipped by default (configurable via `--skipHotwords`)
 - Each alert is assigned to its repo's maintainers via the GitHub API
+- When posting nudge threads, the parent post gets reactions:
+  :exclamation: once the repo's oldest open alert is
+  older than 3 weeks, :bangbang: past 6 weeks, :fire: when any
+  open alert is critical, and :boom: when an alert is known
+  exploited (CISA KEV catalog) or has EPSS >= 0.5 — age,
+  critical and exploited are independent, so a parent can carry
+  up to three reactions. Reactions are set at posting time; the
+  daily reconcile clears ones the remaining alerts no longer
+  justify (it never adds or upgrades; a lower age tier stays
+  until the weekly post upgrades it; clearing defers while the
+  thread itself failed to refresh). Needs the
+  `reactions:write` Slack scope, and a failed write is logged
+  and skipped without breaking the thread.

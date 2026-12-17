@@ -5,6 +5,12 @@
 // have a single owner.
 
 import { messageToBlocks } from './sendSlackMessage.js'
+import { pace } from './slackUtils.js'
+import {
+  ageReactionForAlerts,
+  criticalReactionForAlerts,
+  exploitedReactionForAlerts
+} from './dependabotConstants.js'
 
 export const PARENT_EVENT_TYPE = 'dependabot-nudge-repo-parent'
 export const ALERTS_EVENT_TYPE = 'dependabot-nudge-alerts'
@@ -85,6 +91,155 @@ export async function postCcReply (
     metadata: {
       event_type: CC_EVENT_TYPE,
       event_payload: { repo: repoFullName, kind: 'cc' }
+    }
+  })
+}
+
+// Slack reaction API error code: the WebClient throws
+// WebAPIPlatformError carrying the code in err.data.error;
+// mocks may throw anything with the same shape or a plain
+// message.
+const slackErrorCode = err => err?.data?.error || err?.message
+
+// missing_scope on reactions.add/remove means the bot token
+// lacks reactions:write; it fails for every repo in the run,
+// so warn once instead of once per thread.
+let missingScopeWarned = false
+const warnMissingScopeOnce = code => {
+  if (code === 'missing_scope' && !missingScopeWarned) {
+    missingScopeWarned = true
+    console.error(
+      'Slack token lacks reactions:write; ' +
+      'skipping parent reactions for this run'
+    )
+  }
+}
+
+// Test and automation seam: the once-per-run warning is module
+// state, so callers embedding several runs in one process (tests,
+// long-lived workers) reset it between runs.
+export function resetMissingScopeWarning () {
+  missingScopeWarned = false
+}
+
+// Shared body of the parent-reaction write loops. Best-effort:
+// the tolerated Slack code (already_reacted when adding,
+// no_reaction when removing) counts as success because the
+// reaction is already in the desired state; any other failure
+// (missing reactions:write scope, rate limit, deleted message)
+// is logged and swallowed so the caller's thread still
+// completes. @returns the reaction names that ended up applied.
+async function writeParentReactions ({
+  write,
+  names,
+  toleratedCode,
+  debug,
+  describe,
+  afterEach = null
+}) {
+  const settled = []
+  for (const name of names) {
+    // A missing reactions:write scope fails every following
+    // write too: stop early instead of paying a paced failure
+    // per remaining name (and per repo).
+    if (missingScopeWarned) break
+    try {
+      const res = await write(name)
+      // Mocks and raw clients may answer ok:false without throwing.
+      if (res && res.ok === false && res.error !== toleratedCode) {
+        console.error(`${describe.fail(name)}: ${res.error}`)
+        warnMissingScopeOnce(res.error)
+        if (res.error === 'missing_scope') break
+        continue
+      }
+      if (debug) {
+        console.log(describe.ok(name))
+      }
+      settled.push(name)
+    } catch (err) {
+      const code = slackErrorCode(err)
+      if (code === toleratedCode) {
+        settled.push(name)
+        continue
+      }
+      console.error(`${describe.fail(name)}: ${code}`)
+      warnMissingScopeOnce(code)
+      if (code === 'missing_scope') break
+    } finally {
+      // Pace after every settled write, not only successes: a
+      // rate-limited reaction must not cascade into the next
+      // add/remove either.
+      if (afterEach) {
+        await afterEach()
+      }
+    }
+  }
+  return settled
+}
+
+// Set the alert-age, critical and exploited reactions on a freshly posted
+// nudge parent: exclamation past 3 weeks, bangbang past 6, fire
+// for any open critical alert, boom for a known-exploited one
+// (CVE in the KEV catalog or EPSS at or above the threshold).
+// All three kinds are independent, so a parent can carry up to
+// three reactions. Best-effort: a failed write (missing
+// reactions:write scope, rate limit, deleted message) is
+// logged and swallowed so the thread still completes;
+// already_reacted counts as success. Called once per new
+// parent, after the thread is otherwise complete — the normal
+// refresh path leaves the posted reactions alone; only the
+// silent reconcile run may clear ones the remaining alerts no
+// longer justify.
+// @returns {Promise<string[]>} the reaction names applied,
+//   possibly empty when no tier applies or the writes failed.
+export async function postParentReactions (
+  web, channelId, parentTs, alerts,
+  { now = undefined, debug = false, kevCves = new Set(), afterEach = null } = {}
+) {
+  const names = [
+    ageReactionForAlerts(alerts, now),
+    criticalReactionForAlerts(alerts),
+    exploitedReactionForAlerts(alerts, kevCves)
+  ].filter(Boolean)
+  return writeParentReactions({
+    write: name => web.reactions.add({
+      channel: channelId, timestamp: parentTs, name
+    }),
+    names,
+    afterEach,
+    toleratedCode: 'already_reacted',
+    debug,
+    describe: {
+      ok: name => `reacted ${name} to parent ts=${parentTs}`,
+      fail: name => `failed to react ${name} to parent ts=${parentTs}`
+    }
+  })
+}
+
+// Remove reactions from a nudge parent. Best-effort inverse of
+// postParentReactions, used by the silent reconcile path to
+// clear reactions that no longer match the remaining alerts:
+// no_reaction (Slack) counts as success, other failures are
+// logged and swallowed. `pace: true` sleeps after every
+// settled removal (not only successes) — writes are
+// rate-limited, and the reconcile path removes several names
+// at once.
+// @returns {Promise<string[]>} the reaction names removed.
+export async function removeParentReactions (
+  web, channelId, parentTs, names,
+  { debug = false, pace: shouldPace = false } = {}
+) {
+  return writeParentReactions({
+    write: name => web.reactions.remove({
+      channel: channelId, timestamp: parentTs, name
+    }),
+    names: names || [],
+    toleratedCode: 'no_reaction',
+    debug,
+    afterEach: shouldPace ? () => pace() : null,
+    describe: {
+      ok: name => `removed ${name} from parent ts=${parentTs}`,
+      fail: name => `failed to remove ${name} from parent ts=${parentTs}`
     }
   })
 }

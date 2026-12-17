@@ -6,6 +6,7 @@ import { buildRepoMessage, buildParentBlocks } from '../../src/dependabotNudge.j
 import { PARENT_EVENT_TYPE, ALERTS_EVENT_TYPE, CC_EVENT_TYPE } from '../../src/nudgeThread.js'
 import { messageToBlocks } from '../../src/sendSlackMessage.js'
 import { chunkNudgeMessage } from '../../src/slackUtils.js'
+import { withCappedTimers } from '../support/world.js'
 
 const REPO = 'brave/app'
 
@@ -78,7 +79,11 @@ async function buildThreadFixture (world, { threadAlerts, chunks, withCc, weekId
   world.threadHistory = [parent]
   world.slackWeb = world.makeMockSlackWeb({
     messages: [parent],
-    repliesByTs: { [parentTs]: replies }
+    repliesByTs: { [parentTs]: replies },
+    // A posted parent carries the reactions the posting path
+    // would have set; reconcile clearing removes only what is
+    // actually there (reactions.get prefilter).
+    reactionsByTs: { [parentTs]: world.threadReactions || [] }
   })
 }
 
@@ -92,8 +97,41 @@ Given('the repo {string} has {int} open alerts', function (repo, count) {
   this.reconcileAlerts = Array.from({ length: count }, (_, i) => makeAlert(this, i + 1))
 })
 
+Given('the repo {string} has a critical alert open for {int} days', function (repo, days) {
+  assert.equal(repo, REPO)
+  // One shared clock with the reconcile run: the alert's age
+  // measures exactly `days` regardless of step timing.
+  this.reconcileNow = this.reconcileNow || new Date()
+  const createdAt = new Date(
+    new Date(this.reconcileNow).getTime() - days * 24 * 60 * 60 * 1000
+  ).toISOString()
+  this.reconcileRepo = repo
+  this.reconcileAlerts = [makeAlert(this, 1, { severity: 'critical', createdAt })]
+})
+
+Then('the {string} reaction is cleared from the parent', function (name) {
+  const removes = this.slackWeb.__recorder.find('reactions.remove')
+    .filter(call => call.params.name === name)
+  assert.equal(removes.length, 1,
+    `expected exactly one ${name} reactions.remove, got ${removes.length}`)
+  const call = removes[0].params
+  assert.equal(call.channel, 'C001', 'the removal targets the channel')
+  assert.equal(call.timestamp, this.threadParentTs,
+    'the removal targets the parent post timestamp')
+})
+
+Then('the {string} reaction is not removed from the parent', function (name) {
+  const removes = this.slackWeb.__recorder.find('reactions.remove')
+    .filter(call => call.params.name === name)
+  assert.equal(removes.length, 0,
+    `expected no ${name} reactions.remove, got ${removes.length}`)
+})
+
 Given('a completed nudge thread for {string} built from {int} alerts', async function (repo, count) {
   assert.equal(repo, REPO)
+  // Posted parents carry the reactions the posting path set;
+  // the reconcile may only clear the ones no longer justified.
+  this.threadReactions = ['exclamation', 'bangbang', 'fire', 'boom']
   await buildThreadFixture(this, {
     threadAlerts: Array.from({ length: count }, (_, i) => makeAlert(this, i + 1)),
     withCc: true
@@ -151,30 +189,31 @@ When('reconciling nudge messages', async function () {
     slackToken: 'xoxb-test',
     channel: 'C001',
     now: this.reconcileNow,
+    kevCves: this.kevCves || new Set(),
     listSlackMessageRepos,
     deleteSlackMessages,
     refreshNudgeThread: async (args) => {
       refreshCalls.push(args)
       if (!this.slackWeb) return undefined
-      return refreshNudgeThread({
+      return withCappedTimers(() => refreshNudgeThread({
         web: this.slackWeb,
         channelId: 'C001',
         messages: this.threadHistory,
         ...args
-      })
+      }))
     }
   }))
   this.refreshCalls = refreshCalls
 })
 
 When('refreshing the nudge thread in notify mode', async function () {
-  await this.attempt(() => refreshNudgeThread({
+  await this.attempt(() => withCappedTimers(() => refreshNudgeThread({
     web: this.slackWeb,
     channelId: 'C001',
     messages: this.threadHistory,
     repoFullName: REPO,
     alerts: this.reconcileAlerts
-  }))
+  })))
 })
 
 Then('the reconcile alert severity filter is {string}', function (expected) {

@@ -5,6 +5,8 @@ import {
 import { messageToBlocks } from './sendSlackMessage.js'
 import { parseBlocklist, matchBlocklist } from './blocklistMatcher.js'
 import assignDependabotAlert from './assignDependabotAlert.js'
+import { fetchKevCves } from './exploitedVulns.js'
+import { resetMissingScopeWarning } from './nudgeThread.js'
 
 function alertSeverity (alert) {
   return Severity[alert.security_advisory?.severity || alert.severity]
@@ -148,6 +150,10 @@ export default async function dependabotNudge ({
   githubToSlack = {},
   singleOutputMessage = false,
   assignMaintainers = true,
+  // Pass a Set to reuse a fetched KEV catalog (tests, org
+  // automation fetching once per run); null fetches the CISA
+  // feed best-effort (a failure degrades to EPSS-only boom).
+  kevCves = null,
   actionPath
 }) {
   const { default: getConfig } = await import(`${actionPath}/src/getConfig.js`)
@@ -163,6 +169,27 @@ export default async function dependabotNudge ({
     throw new Error('either githubToken or github is required!')
   }
 
+  // The exploited-alert signal rides on each returned message:
+  // callers pass it straight into postNudgeThreads so the
+  // boom reaction works end to end. Fetched lazily on the
+  // first repo that actually has qualifying alerts — a run
+  // where nothing needs nudging never downloads the ~2MB
+  // CISA feed. A network failure degrades to EPSS-only,
+  // never throws. Callers may pass a Set to reuse a catalog
+  // fetched elsewhere.
+  let kev = null
+  let kevLoaded = false
+  const loadKev = async () => {
+    if (kevCves instanceof Set) return kevCves
+    // Memoized including failure: an outage must not refetch
+    // the 2MB feed per repo.
+    if (!kevLoaded) {
+      kev = await fetchKevCves({ debug })
+      kevLoaded = true
+    }
+    return kev
+  }
+
   const messages = []
   let scanned = 0
   let nudged = 0
@@ -170,6 +197,11 @@ export default async function dependabotNudge ({
   let errored = 0
 
   debug = debug === 'true' || debug === true
+  // Once-per-run warning: reset the module flag at entry so a
+  // long-lived worker (or nudge + reconcile sharing a process)
+  // starts every run with a clean slate instead of inheriting a
+  // missing_scope from an earlier run.
+  resetMissingScopeWarning()
   singleOutputMessage = singleOutputMessage === 'true' || singleOutputMessage === true
 
   // if skipRepositories is a string, split it on commas
@@ -343,7 +375,8 @@ export default async function dependabotNudge ({
           cc,
           total: issueCount,
           critical: critLen,
-          alerts
+          alerts,
+          kevCves: await loadKev()
         })
         nudged++
         alertsTotal += alerts.length

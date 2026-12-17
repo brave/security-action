@@ -313,3 +313,84 @@ Feature: Dependabot nudge
     When running the dependabot nudge
     Then the result has 1 message
     And the message for "foo" totals 1 alerts with 0 critical
+
+  Scenario: A fresh thread with no old alerts carries no reaction
+    Given the repository "brave/foo"
+    And repo "foo" has 2 alerts
+    When posting the nudge thread for "foo"
+    Then the parent carries no alert-age reaction
+
+  Scenario: An alert open longer than 3 weeks reacts with exclamation
+    Given the repository "brave/foo"
+    And repo "foo" has an alert open for 25 days
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "exclamation"
+
+  Scenario: An alert open exactly 3 weeks carries no reaction
+    Given the repository "brave/foo"
+    And repo "foo" has an alert open for 21 days
+    When posting the nudge thread for "foo"
+    Then the parent carries no alert-age reaction
+
+  Scenario: An alert open longer than 6 weeks reacts with bangbang
+    Given the repository "brave/foo"
+    And repo "foo" has an alert open for 50 days
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "bangbang"
+
+  Scenario: An alert open exactly 6 weeks reacts with exclamation
+    Given the repository "brave/foo"
+    And repo "foo" has an alert open for 42 days
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "exclamation"
+
+  Scenario: The oldest alert decides the reaction
+    Given the repository "brave/foo"
+    And repo "foo" has an alert open for 50 days
+    And repo "foo" has an alert open for 5 days
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "bangbang"
+
+  Scenario: A failed reaction does not stop the thread
+    Given the repository "brave/foo"
+    And repo "foo" has an alert open for 25 days
+    When posting the nudge thread for "foo" with failing reactions
+    Then the cc reply was posted after the parent edit
+    And posting the nudge thread for "bar" after the failed reaction completes
+
+  Scenario: A repo with a critical alert reacts with fire
+    Given the repository "brave/foo"
+    And repo "foo" has an alert with severity "critical"
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "fire"
+
+  Scenario: A critical alert reacts with fire independently of the age reaction
+    Given the repository "brave/foo"
+    And repo "foo" has an alert with severity "critical"
+    And repo "foo" has an alert open for 50 days
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "fire"
+    And the parent is reacted with "bangbang"
+
+  Scenario: An alert with a high EPSS score reacts with boom
+    Given the repository "brave/foo"
+    And repo "foo" has an alert with EPSS 0.62
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "boom"
+
+  Scenario: A KEV-listed alert reacts with boom without any EPSS
+    Given the repository "brave/foo"
+    And the KEV catalog contains "CVE-2026-0001"
+    And repo "foo" has an alert with CVE "CVE-2026-0001"
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "boom"
+
+  Scenario: Exploited, critical and old alerts react independently
+    Given the repository "brave/foo"
+    And the KEV catalog contains "CVE-2026-0001"
+    And repo "foo" has an alert for package "pkg-crit" advisory "CVE-2026-0001" with severity "critical"
+    And repo "foo" has an alert open for 50 days
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "boom"
+    And the parent is reacted with "fire"
+    And the parent is reacted with "bangbang"

@@ -11,9 +11,10 @@ import {
 import { messageToBlocks } from './sendSlackMessage.js'
 import { chunkNudgeMessage } from './slackUtils.js'
 
-// Keep the suite fast: cap every rate-limit delay.
-const realSetTimeout = globalThis.setTimeout
-globalThis.setTimeout = (fn, ms) => realSetTimeout(fn, Math.min(Number(ms) || 0, 1))
+// Cap pace() sleeps for the whole suite: reaction writes pace
+// 1.2s each, which turns reaction tests into real-time waits.
+const __origSetTimeout = globalThis.setTimeout
+globalThis.setTimeout = (cb, ms) => __origSetTimeout(cb, Math.min(Number(ms) || 0, 1))
 
 function makeAlert (n, severity = 'high') {
   return {
@@ -39,6 +40,10 @@ const ccText = 'cc <@U1> <@U2>'
 const parentMsg = {
   ts: '100.0',
   username: 'dependabot',
+  // Reactions the posting path set on the parent, as Slack's
+  // reactions.get reports them.
+  reactions: ['exclamation', 'bangbang', 'fire', 'boom']
+    .map(name => ({ name, count: 1 })),
   metadata: {
     event_type: PARENT_EVENT_TYPE,
     event_payload: { org: 'brave', repo: 'brave/foo', weekId: '2026-W34' }
@@ -67,12 +72,20 @@ function threadReplies () {
 }
 
 function buildMockWeb (replies = threadReplies()) {
-  const calls = { updated: [], deleted: [], posted: [] }
+  const calls = { updated: [], deleted: [], posted: [], reacted: [], removed: [] }
   const web = {
     chat: {
       update: async (p) => { calls.updated.push(p); return { ok: true } },
       delete: async (p) => { calls.deleted.push(p.ts); return { ok: true } },
       postMessage: async (p) => { calls.posted.push(p); return { ok: true, ts: '999.0' } }
+    },
+    reactions: {
+      get: async (p) => {
+        const names = parentMsg.reactions || []
+        return { ok: true, message: { reactions: names } }
+      },
+      add: async (p) => { calls.reacted.push(p); return { ok: true } },
+      remove: async (p) => { calls.removed.push(p); return { ok: true } }
     },
     conversations: {
       replies: async () => ({ messages: replies })
@@ -707,5 +720,177 @@ console.log('  refreshNudgeThread: preserves parents with other-bot replies')
   )
 }
 console.log('  refreshNudgeThread: preserves other bots without parent bot_id')
+
+// ---- silent reconcile reaction clearing ----
+
+console.log('\nTesting silent reaction clearing...')
+
+const CLEAR_NOW = new Date('2026-12-15T12:00:00.000Z')
+const CLEAR_DAY_MS = 24 * 60 * 60 * 1000
+const agedAlert = (days, severity = 'high') => ({
+  severity,
+  created_at: new Date(CLEAR_NOW.getTime() - days * CLEAR_DAY_MS).toISOString(),
+  dependency: { package: { name: `pkg-${days}-${severity}` } },
+  security_advisory: { severity }
+})
+
+// Test: silent mode clears stale reactions, keeps qualifying ones
+{
+  const { web, calls } = buildMockWeb()
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    // Oldest alert 50d -> bangbang still qualifies; critical
+    // still present -> fire qualifies. Exclamation stays until
+    // the weekly post upgrades the tier (downgrade-only clears).
+    alerts: [agedAlert(50, 'critical')],
+    silent: true,
+    now: CLEAR_NOW
+  })
+
+  assert.deepEqual(
+    calls.removed.map(r => r.name), ['boom'],
+    'only reactions the remaining alerts no longer justify go; ' +
+    'exclamation stays until the weekly post upgrades the tier'
+  )
+  assert.ok(calls.removed.every(r => r.timestamp === '100.0'),
+    'the removal targets the parent ts')
+  assert.equal(calls.reacted.length, 0,
+    'silent mode never adds reactions')
+}
+console.log('  refreshNudgeThread: silent clears stale, keeps qualifying')
+
+// Test: silent mode clears everything when alerts all went young
+{
+  const { web, calls } = buildMockWeb()
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [agedAlert(5)],
+    silent: true,
+    now: CLEAR_NOW
+  })
+
+  assert.deepEqual(
+    calls.removed.map(r => r.name),
+    ['exclamation', 'bangbang', 'fire', 'boom']
+  )
+}
+console.log('  refreshNudgeThread: silent clears all tiers when alerts age out')
+
+// Test: notify mode never touches reactions
+{
+  const { web, calls } = buildMockWeb()
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [agedAlert(5)],
+    now: CLEAR_NOW
+  })
+
+  assert.equal(calls.removed.length, 0,
+    'reactions are set at posting time only')
+  assert.equal(calls.reacted.length, 0)
+}
+console.log('  refreshNudgeThread: notify mode never touches reactions')
+
+// Test: silent mode clears a stale boom, keeps a qualifying one
+{
+  const kev = new Set(['CVE-2026-0001'])
+  const kevAlert = {
+    severity: 'high',
+    created_at: new Date(CLEAR_NOW.getTime() - 5 * CLEAR_DAY_MS).toISOString(),
+    dependency: { package: { name: 'pkg-kev' } },
+    security_advisory: { severity: 'high', cve_id: 'CVE-2026-0001' }
+  }
+
+  // Alert fixed -> boom (and everything else) goes stale.
+  {
+    const { web, calls } = buildMockWeb()
+    await refreshNudgeThread({
+      web,
+      channelId: 'C001',
+      messages: [parentMsg],
+      repoFullName: 'brave/foo',
+      alerts: [agedAlert(5)],
+      silent: true,
+      now: CLEAR_NOW,
+      kevCves: kev
+    })
+    assert.ok(calls.removed.some(r => r.name === 'boom'),
+      'a boom with no exploited alert left must be cleared')
+  }
+
+  // Alert still KEV-listed -> boom survives, only age tiers go.
+  {
+    const { web, calls } = buildMockWeb()
+    await refreshNudgeThread({
+      web,
+      channelId: 'C001',
+      messages: [parentMsg],
+      repoFullName: 'brave/foo',
+      alerts: [kevAlert],
+      silent: true,
+      now: CLEAR_NOW,
+      kevCves: kev
+    })
+    assert.deepEqual(calls.removed.map(r => r.name),
+      ['exclamation', 'bangbang', 'fire'],
+      'a still-exploited alert keeps its boom')
+  }
+}
+console.log('  refreshNudgeThread: silent boom follows the KEV set')
+
+// Test: EPSS alone keeps boom alive in silent mode
+{
+  const { web, calls } = buildMockWeb()
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [{
+      ...agedAlert(5),
+      security_advisory: { severity: 'high', epss: { percentage: 0.7, percentile: 0.9 } }
+    }],
+    silent: true,
+    now: CLEAR_NOW,
+    kevCves: new Set()
+  })
+  assert.ok(!calls.removed.some(r => r.name === 'boom'),
+    'a high-EPSS alert keeps its boom without any KEV set')
+}
+console.log('  refreshNudgeThread: silent boom follows EPSS')
+
+// Test: an unknown KEV state is not an empty catalog — without
+// a fetched catalog the boom stays until the next daily run.
+{
+  const outageAlert = {
+    severity: 'high',
+    created_at: new Date(CLEAR_NOW.getTime() - 5 * CLEAR_DAY_MS).toISOString(),
+    dependency: { package: { name: 'pkg-outage' } },
+    security_advisory: { severity: 'high', cve_id: 'CVE-2026-0002' }
+  }
+  const { web, calls } = buildMockWeb()
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [outageAlert],
+    silent: true,
+    now: CLEAR_NOW
+    // No kevCves: fetchKevCves returned null (feed outage).
+  })
+  assert.ok(!calls.removed.some(r => r.name === 'boom'),
+    'an unknown KEV catalog must not clear boom')
+}
+console.log('  refreshNudgeThread: unknown KEV catalog keeps boom')
 
 console.log('\n✅ All refreshNudgeThread tests passed!')

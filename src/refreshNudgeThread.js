@@ -19,7 +19,21 @@ import {
   buildParentBlocks,
   parentCcLine
 } from './dependabotNudge.js'
-import { findRepoParent, nudgeReplyBlocks, postAlertReply, postCcReply } from './nudgeThread.js'
+import {
+  AGE_REACTIONS,
+  BOOM_REACTION,
+  CRITICAL_REACTION,
+  ageReactionForAlerts,
+  criticalReactionForAlerts,
+  exploitedReactionForAlerts
+} from './dependabotConstants.js'
+import {
+  findRepoParent,
+  nudgeReplyBlocks,
+  postAlertReply,
+  postCcReply,
+  removeParentReactions
+} from './nudgeThread.js'
 import {
   chunkNudgeMessage,
   fetchThreadReplies,
@@ -124,13 +138,19 @@ async function deleteThread ({
 //   until the next weekly nudge renders them, while the
 //   parent's count keeps tracking every open alert. An
 //   incomplete thread is still finished off: that completes
-//   the original send rather than adding a second one.
+//   the original send rather than adding a second one. In
+//   silent mode stale parent reactions are also cleared: an
+//   age tier or fire reaction the remaining alerts no longer
+//   justify is removed (never added — the next weekly nudge
+//   re-sets the full tier).
 // @param {boolean} [opts.debug]
 // @param {string} [opts.weekId] - When set, only the thread for
 //   this ISO week is considered: runs between weekly nudges must
 //   never reach across the week boundary, or a Monday-morning
 //   reconcile would append to the previous week's thread instead
 //   of leaving it for the new week's nudge.
+// @param {Date} [opts.now] - Injected clock for the alert-age
+//   recomputation when clearing reactions; defaults to now.
 // @returns {Promise<{touched: number, ok: boolean}>}
 //   touched - messages written; ok - false when any write
 //   failed, so callers do not mark the thread complete on
@@ -144,6 +164,11 @@ export default async function refreshNudgeThread ({
   providedCc = null,
   silent = false,
   weekId = null,
+  now = null,
+  // Null means "unknown" (no catalog fetched): the silent
+  // reconcile then keeps any boom the alerts could justify
+  // instead of trusting an outage to be an empty catalog.
+  kevCves = null,
   debug = false
 }) {
   debug = debug === 'true' || debug === true
@@ -327,6 +352,75 @@ export default async function refreshNudgeThread ({
       console.error(
         `refresh: failed to post cc reply for ${repoFullName}: ` +
         err.message
+      )
+    }
+  }
+
+  // Clear reactions the remaining alerts no longer justify:
+  // the silent reconcile path may only downgrade, never add —
+  // the next weekly nudge re-sets the full tier on a fresh
+  // parent. Fire and boom go when the current alerts lost the
+  // signal they mark; an age tier only goes when it sits ABOVE
+  // the tier the remaining alerts still earn — a lower tier is
+  // stale but harmless, and removing it (e.g. exclamation once
+  // the oldest alert crosses 6 weeks) would leave the parent
+  // with no age reaction at all until the weekly post.
+  // Only clear on a healthy refresh: failed writes above mean
+  // the thread is mid-recovery; clearing is best-effort anyway
+  // and retries on the next daily run.
+  if (silent && ok) {
+    const expectedAge = ageReactionForAlerts(alerts, now || undefined)
+    const expectedCritical = criticalReactionForAlerts(alerts)
+    const expectedExploited = exploitedReactionForAlerts(alerts, kevCves)
+    // An unknown catalog is not an empty one: when the KEV feed
+    // could not be fetched, a boom the alerts could justify must
+    // stay — clearing retries on the next daily run.
+    const kevUnknown = !(kevCves instanceof Set) &&
+      alerts.some(a => a?.security_advisory?.cve_id || a?.cve_id)
+    const ageRank = name =>
+      AGE_REACTIONS.findIndex(tier => tier.name === name) + 1
+    const expectedAgeRank = expectedAge ? ageRank(expectedAge) : 0
+    const stale = [
+      ...AGE_REACTIONS.map(tier => tier.name),
+      CRITICAL_REACTION,
+      BOOM_REACTION
+    ].filter(name =>
+      AGE_REACTIONS.some(tier => tier.name === name)
+        ? ageRank(name) > expectedAgeRank
+        : name === BOOM_REACTION
+          ? !kevUnknown && name !== expectedExploited
+          : name !== expectedCritical
+    )
+    // Nothing can be stale when the remaining alerts justify
+    // every candidate: skip the read entirely.
+    if (stale.length === 0) {
+      return { touched, ok }
+    }
+    // Only remove reactions the parent actually carries: a
+    // fresh parent carries none, and every removal is a
+    // rate-limited write worth pacing. A failed read removes
+    // nothing — clearing retries on the next daily run.
+    let present = []
+    try {
+      const res = await web.reactions.get({
+        channel: channelId, timestamp: parent.ts
+      })
+      // Mocks and raw clients may answer ok:false without
+      // throwing: a failed read must not look like "no
+      // reactions" and strip every parent reaction.
+      present = res?.ok === false
+        ? []
+        : (res?.message?.reactions || []).map(r => r.name)
+    } catch (err) {
+      console.error(
+        `refresh: failed to read reactions on ts=${parent.ts}: ` +
+        (err?.data?.error || err?.message)
+      )
+    }
+    const targets = stale.filter(name => present.includes(name))
+    if (targets.length > 0) {
+      await removeParentReactions(
+        web, channelId, parent.ts, targets, { debug, pace: true }
       )
     }
   }

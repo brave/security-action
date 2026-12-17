@@ -12,19 +12,10 @@ import dependabotNudge, {
   parentCcLine
 } from '../../src/dependabotNudge.js'
 import postNudgeThreads from '../../src/postNudgeThreads.js'
-import { PARENT_EVENT_TYPE } from '../../src/nudgeThread.js'
+import { PARENT_EVENT_TYPE, resetMissingScopeWarning } from '../../src/nudgeThread.js'
+import { MOCK_PARENT_TS, withCappedTimers } from '../support/world.js'
 
 const ACTION_PATH = fileURLToPath(new URL('../..', import.meta.url))
-
-async function withCappedTimers (fn) {
-  const orig = globalThis.setTimeout
-  globalThis.setTimeout = (cb, ms) => orig(cb, Math.min(ms, 1))
-  try {
-    return await fn()
-  } finally {
-    globalThis.setTimeout = orig
-  }
-}
 
 Given('the org {string}', function (org) {
   this.org = org
@@ -74,6 +65,22 @@ Given('repo {string} has an alert with severity {string}', function (name, sever
   const key = `${this.org}/${name}`
   const n = (this.alertsByRepo[key]?.length || 0) + 1
   this.alertsByRepo[key] = [...(this.alertsByRepo[key] || []), this.makeDependabotAlert(n, { severity })]
+})
+
+Given('repo {string} has an alert with EPSS {float}', function (name, epss) {
+  const key = `${this.org}/${name}`
+  const n = (this.alertsByRepo[key]?.length || 0) + 1
+  this.alertsByRepo[key] = [...(this.alertsByRepo[key] || []), this.makeDependabotAlert(n, { epss })]
+})
+
+Given('repo {string} has an alert with CVE {string}', function (name, cveId) {
+  const key = `${this.org}/${name}`
+  const n = (this.alertsByRepo[key]?.length || 0) + 1
+  this.alertsByRepo[key] = [...(this.alertsByRepo[key] || []), this.makeDependabotAlert(n, { cveId })]
+})
+
+Given('the KEV catalog contains {string}', function (cveId) {
+  this.kevCves = new Set([...(this.kevCves || []), cveId])
 })
 
 Given('repo {string} has an alert with summary {string}', function (name, summary) {
@@ -227,6 +234,10 @@ When('running the dependabot nudge', async function () {
       githubToSlack: this.githubToSlack,
       singleOutputMessage: this.singleOutputMessage === true,
       assignMaintainers: this.assignMaintainers !== false,
+      // Injected so the entrypoint never hits the real CISA
+      // feed during tests; the Set flows through to the
+      // returned messages.
+      kevCves: this.kevCves || new Set(),
       dependabotBlocklist: this.dependabotBlocklist,
       actionPath: ACTION_PATH
     })))
@@ -416,19 +427,52 @@ Then('the parent cc line is {string}', function (text) {
   assert.equal(cc, text)
 })
 
-When('posting the nudge thread for {string}', async function (name) {
-  const repo = `${this.org}/${name}`
-  const alerts = this.alertsByRepo[repo] || []
+async function postThreadFor (world, name, mockOpts = {}) {
+  // The once-per-run scope warning is module state; scenarios
+  // embedding many runs in one process reset it between posts.
+  resetMissingScopeWarning()
+  const repo = `${world.org}/${name}`
+  const alerts = world.alertsByRepo[repo] || []
   const { message, total, critical } = buildRepoMessage({ alerts })
-  this.slackWeb = this.makeMockSlackWeb({})
-  await this.attempt(() => withCappedTimers(() => postNudgeThreads({
-    web: this.slackWeb,
+  world.slackWeb = world.makeMockSlackWeb(mockOpts)
+  await world.attempt(() => withCappedTimers(() => postNudgeThreads({
+    web: world.slackWeb,
     channelId: 'C001',
-    org: this.org,
+    org: world.org,
     messages: [],
     nudges: [{ repo, message, cc: 'cc <@U123>', total, critical, alerts }],
-    weekId: '2026-W37'
+    weekId: '2026-W37',
+    // Alert fixtures stamp created_at against this same
+    // instant, so tier boundaries are drift-free.
+    now: world.clockNow || null,
+    kevCves: world.kevCves || new Set()
   })))
+}
+
+When('posting the nudge thread for {string}', async function (name) {
+  await postThreadFor(this, name)
+})
+
+When('posting the nudge thread for {string} with failing reactions', async function (name) {
+  await postThreadFor(this, name, {
+    reactionsAddFailFor: ['exclamation', 'bangbang', 'fire']
+  })
+})
+
+Then('the parent is reacted with {string}', function (name) {
+  const adds = this.slackWeb.__recorder.find('reactions.add')
+    .filter(call => call.params.name === name)
+  assert.equal(adds.length, 1,
+    `expected exactly one ${name} reactions.add, got ${adds.length}`)
+  const call = adds[0].params
+  assert.equal(call.channel, 'C001', 'the reaction targets the channel')
+  assert.equal(call.timestamp, MOCK_PARENT_TS,
+    'the reaction targets the parent post timestamp')
+})
+
+Then('the parent carries no alert-age reaction', function () {
+  assert.equal(this.slackWeb.__recorder.count('reactions.add'), 0,
+    'expected no reactions.add calls')
 })
 
 Then('the parent was posted without any mentions', function () {
@@ -463,12 +507,36 @@ Then('the cc reply was posted after the parent edit', function () {
     'the cc reply must be posted after the parent edit')
 })
 
+Then('posting the nudge thread for {string} after the failed reaction completes', async function (name) {
+  await postThreadFor(this, name)
+  const ccPosts = this.slackWeb.__recorder.find('chat.postMessage')
+    .filter(p => p.params.metadata?.event_payload?.kind === 'cc')
+  assert.equal(ccPosts.length, 1,
+    'the next repo still posts its cc completion marker')
+})
+
 Given('repo {string} has a dev-dependency alert with severity {string}', function (name, severity) {
   const key = `${this.org}/${name}`
   const n = (this.alertsByRepo[key]?.length || 0) + 1
   this.alertsByRepo[key] = [
     ...(this.alertsByRepo[key] || []),
     this.makeDependabotAlert(n, { severity, scope: 'development' })
+  ]
+})
+
+Given('repo {string} has an alert open for {int} days', function (name, days) {
+  const key = `${this.org}/${name}`
+  const n = (this.alertsByRepo[key]?.length || 0) + 1
+  // One shared clock for the whole scenario: the posting step
+  // injects it as `now`, so an alert open for exactly N days
+  // measures exactly N days regardless of step timing.
+  this.clockNow = this.clockNow || new Date()
+  const createdAt = new Date(
+    this.clockNow.getTime() - days * 24 * 60 * 60 * 1000
+  ).toISOString()
+  this.alertsByRepo[key] = [
+    ...(this.alertsByRepo[key] || []),
+    this.makeDependabotAlert(n, { createdAt })
   ]
 })
 

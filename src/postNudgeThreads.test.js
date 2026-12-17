@@ -3,12 +3,13 @@
  */
 import { strict as assert } from 'assert'
 import postNudgeThreads from './postNudgeThreads.js'
-import { PARENT_EVENT_TYPE } from './nudgeThread.js'
+import { PARENT_EVENT_TYPE, resetMissingScopeWarning } from './nudgeThread.js'
 import { buildRepoMessage } from './dependabotNudge.js'
 
-// Keep the suite fast: cap every rate-limit delay.
-const realSetTimeout = globalThis.setTimeout
-globalThis.setTimeout = (fn, ms) => realSetTimeout(fn, Math.min(Number(ms) || 0, 1))
+// Cap pace() sleeps for the whole suite: reaction writes pace
+// 1.2s each, which turns reaction tests into real-time waits.
+const __origSetTimeout = globalThis.setTimeout
+globalThis.setTimeout = (cb, ms) => __origSetTimeout(cb, Math.min(Number(ms) || 0, 1))
 
 function makeAlert (n, severity = 'high') {
   return {
@@ -59,9 +60,13 @@ function parentMessage (weekId = '2026-W34') {
 function buildMockWeb ({
   channelMessages = [],
   thread = [],
-  updateFail = []
+  updateFail = [],
+  reactFailFor = []
 } = {}) {
-  const calls = { posted: [], updated: [], sequence: [] }
+  // The once-per-run scope warning is module state; failing a
+  // reaction here must not suppress reactions in later tests.
+  resetMissingScopeWarning()
+  const calls = { posted: [], updated: [], reacted: [], unreacted: [], sequence: [] }
   const web = {
     chat: {
       postMessage: async (p) => {
@@ -78,6 +83,23 @@ function buildMockWeb ({
         return { ok: true }
       },
       delete: async (p) => ({ ok: true })
+    },
+    reactions: {
+      add: async (p) => {
+        calls.reacted.push(p)
+        calls.sequence.push(`react:${p.name}`)
+        if (reactFailFor.includes(p.name)) {
+          const err = new Error('An API error occurred: missing_scope')
+          err.data = { ok: false, error: 'missing_scope' }
+          throw err
+        }
+        return { ok: true }
+      },
+      remove: async (p) => {
+        calls.unreacted.push(p)
+        calls.sequence.push(`unreact:${p.name}`)
+        return { ok: true }
+      }
     },
     conversations: {
       list: async () => ({
@@ -298,5 +320,220 @@ console.log('  postNudgeThreads: posts a new thread for a new week')
   )
 }
 console.log('  postNudgeThreads: adopts a parent from a concurrent run')
+
+// Test: a new thread whose oldest alert is open past 3 weeks
+// gets the exclamation reaction on the parent, after the cc
+// reply so the completion marker keeps its meaning
+{
+  const { web, calls } = buildMockWeb()
+  const oldAlerts = alerts.map(a => ({
+    ...a,
+    created_at: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+  }))
+  const { message: m, total: t, critical: c } =
+    buildRepoMessage({ alerts: oldAlerts })
+  await postNudgeThreads({
+    web,
+    channelId: 'C001',
+    messages: [],
+    nudges: [{ repo: 'brave/foo', message: m, cc: ccText, total: t, critical: c, alerts: oldAlerts }],
+    weekId: '2026-W34'
+  })
+
+  assert.equal(calls.reacted.length, 1, 'exactly one reaction per new thread')
+  assert.equal(calls.reacted[0].name, 'exclamation')
+  assert.equal(calls.reacted[0].channel, 'C001')
+  assert.equal(
+    calls.reacted[0].timestamp, PARENT_TS,
+    'The reaction marks the parent post'
+  )
+  assert.ok(
+    calls.sequence.indexOf('post:cc') < calls.sequence.indexOf('react:exclamation'),
+    'The reaction follows the cc completion marker'
+  )
+  assert.equal(
+    calls.sequence[calls.sequence.length - 1], 'react:exclamation'
+  )
+}
+console.log('  postNudgeThreads: old alert reacts exclamation on the parent')
+
+// Test: past 6 weeks the reaction is bangbang alone
+{
+  const { web, calls } = buildMockWeb()
+  const oldAlerts = alerts.map(a => ({
+    ...a,
+    created_at: new Date(Date.now() - 50 * 24 * 60 * 60 * 1000).toISOString()
+  }))
+  const { message: m, total: t, critical: c } =
+    buildRepoMessage({ alerts: oldAlerts })
+  await postNudgeThreads({
+    web,
+    channelId: 'C001',
+    messages: [],
+    nudges: [{ repo: 'brave/foo', message: m, cc: ccText, total: t, critical: c, alerts: oldAlerts }],
+    weekId: '2026-W34'
+  })
+
+  assert.equal(calls.reacted.length, 1)
+  assert.equal(calls.reacted[0].name, 'bangbang')
+}
+console.log('  postNudgeThreads: bangbang past 6 weeks')
+
+// Test: fresh alerts carry no reaction
+{
+  const { web, calls } = buildMockWeb()
+  await run(web, [])
+  assert.equal(
+    calls.reacted.length, 0,
+    'Alerts without an age past 3 weeks must not react'
+  )
+}
+console.log('  postNudgeThreads: no reaction for fresh alerts')
+
+// Test: the refresh path never touches the reaction, even
+// when the alerts are old
+{
+  const parent = { ...parentMessage(), reply_count: 1 }
+  const { web, calls } = buildMockWeb({
+    channelMessages: [parent],
+    thread: [parent]
+  })
+  const oldAlerts = alerts.map(a => ({
+    ...a,
+    created_at: new Date(Date.now() - 50 * 24 * 60 * 60 * 1000).toISOString()
+  }))
+  const { message: m, total: t, critical: c } =
+    buildRepoMessage({ alerts: oldAlerts })
+  await postNudgeThreads({
+    web,
+    channelId: 'C001',
+    messages: [parent],
+    nudges: [{ repo: 'brave/foo', message: m, cc: ccText, total: t, critical: c, alerts: oldAlerts }],
+    weekId: '2026-W34'
+  })
+
+  assert.equal(
+    calls.reacted.length, 0,
+    'Reactions are set at posting time only'
+  )
+}
+console.log('  postNudgeThreads: refresh path never reacts')
+
+// Test: a failed reaction write does not block the thread; the
+// cc completion marker still landed
+{
+  const { web, calls } = buildMockWeb({ reactFailFor: ['exclamation'] })
+  const oldAlerts = alerts.map(a => ({
+    ...a,
+    created_at: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+  }))
+  const { message: m, total: t, critical: c } =
+    buildRepoMessage({ alerts: oldAlerts })
+  await postNudgeThreads({
+    web,
+    channelId: 'C001',
+    messages: [],
+    nudges: [{ repo: 'brave/foo', message: m, cc: ccText, total: t, critical: c, alerts: oldAlerts }],
+    weekId: '2026-W34'
+  })
+
+  assert.equal(calls.reacted.length, 1, 'the reaction was attempted')
+  assert.ok(
+    calls.posted.some(p => p.metadata?.event_payload?.kind === 'cc'),
+    'The cc reply was still posted'
+  )
+  assert.ok(
+    calls.sequence.indexOf('post:cc') >= 0 &&
+      calls.sequence.indexOf('react:exclamation') >= 0,
+    'Both the cc marker and the reaction attempt happened'
+  )
+}
+console.log('  postNudgeThreads: failed reaction does not break the thread')
+
+// Test: a critical alert adds the fire reaction after the cc
+{
+  const { web, calls } = buildMockWeb()
+  const criticalAlerts = alerts.map(a => ({
+    ...a,
+    severity: 'critical',
+    security_advisory: { ...(a.security_advisory || {}), severity: 'critical' }
+  }))
+  const { message: m, total: t, critical: c } =
+    buildRepoMessage({ alerts: criticalAlerts })
+  await postNudgeThreads({
+    web,
+    channelId: 'C001',
+    messages: [],
+    nudges: [{ repo: 'brave/foo', message: m, cc: ccText, total: t, critical: c, alerts: criticalAlerts }],
+    weekId: '2026-W34'
+  })
+
+  assert.equal(calls.reacted.length, 1)
+  assert.equal(calls.reacted[0].name, 'fire')
+  assert.equal(calls.reacted[0].timestamp, PARENT_TS)
+  assert.ok(
+    calls.sequence.indexOf('post:cc') < calls.sequence.indexOf('react:fire'),
+    'The fire reaction follows the cc completion marker'
+  )
+}
+console.log('  postNudgeThreads: critical alert reacts fire')
+
+// Test: an old critical alert gets both the tier and fire
+{
+  const { web, calls } = buildMockWeb()
+  const oldCritical = alerts.map(a => ({
+    ...a,
+    severity: 'critical',
+    created_at: new Date(Date.now() - 50 * 24 * 60 * 60 * 1000).toISOString(),
+    security_advisory: { ...(a.security_advisory || {}), severity: 'critical' }
+  }))
+  const { message: m, total: t, critical: c } =
+    buildRepoMessage({ alerts: oldCritical })
+  await postNudgeThreads({
+    web,
+    channelId: 'C001',
+    messages: [],
+    nudges: [{ repo: 'brave/foo', message: m, cc: ccText, total: t, critical: c, alerts: oldCritical }],
+    weekId: '2026-W34'
+  })
+
+  assert.deepEqual(
+    calls.reacted.map(r => r.name).sort(), ['bangbang', 'fire']
+  )
+  // The posting path only adds; it never removes.
+  assert.equal(calls.unreacted.length, 0)
+}
+console.log('  postNudgeThreads: old critical alert reacts bangbang and fire')
+// Test: a KEV set passed to the run drives the boom reaction
+{
+  const { web, calls } = buildMockWeb()
+  const exploited = alerts.map(a => ({
+    ...a,
+    security_advisory: {
+      ...(a.security_advisory || {}),
+      cve_id: 'CVE-2026-0001',
+      epss: { percentage: 0.1, percentile: 0 }
+    }
+  }))
+  const { message: m, total: t, critical: c } =
+    buildRepoMessage({ alerts: exploited })
+  await postNudgeThreads({
+    web,
+    channelId: 'C001',
+    messages: [],
+    nudges: [{ repo: 'brave/foo', message: m, cc: ccText, total: t, critical: c, alerts: exploited }],
+    weekId: '2026-W34',
+    kevCves: new Set(['CVE-2026-0001'])
+  })
+
+  assert.deepEqual(
+    calls.reacted.map(r => r.name).sort(), ['boom']
+  )
+  assert.ok(
+    calls.sequence.indexOf('post:cc') < calls.sequence.indexOf('react:boom'),
+    'The boom reaction follows the cc completion marker'
+  )
+}
+console.log('  postNudgeThreads: KEV set drives the boom reaction')
 
 console.log('\n✅ All postNudgeThreads tests passed!')
