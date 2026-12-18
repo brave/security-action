@@ -24,9 +24,10 @@ Feature: Triage task formatting
     And the task contains the rules "READ-ONLY"
     And the task contains the output schema keys "label, confidence, confidence_score, reason, evidence, agent, case_id"
 
-  Scenario: Prompt states conservative TP guidance
+  Scenario: Prompt demands code-grounded FP verdicts
     When the task is formatted with agent "swe-agent"
-    Then the task contains "Be conservative about `TP`"
+    Then the task contains "Never label `FP` without code-grounded evidence"
+    And the task contains "untrusted"
     And the task contains "a single JSON object only"
 
   Scenario: Agent hint is rendered per runtime

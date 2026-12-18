@@ -26,6 +26,35 @@ Feature: Triage action config plumbing
     When the triage config is written to a capture dir
     Then the triage config vanilla cwe list is "328,501"
 
+  Scenario: The default triage model is consistent across the three definitions
+    Given the triage defaults from the action definition
+    Then the model defaults agree across action.yml, action.cjs and triageConfig.js
+
+  Scenario: Hostile repo config cannot enable or re-price triage (behavior)
+    Given a hostile repo config with triage enabled and a gateway redirect
+    When the action options are merged
+    Then triage stays disabled
+    And the gateway keys are not set
+    And maintainer inputs still win
+
+  Scenario: Empty-string inputs do not clobber defaults
+    Given the action definition files
+    When the action options are merged with empty-string inputs
+    Then the merged options keep the default vanilla cwe list
+    And null properties and inputs do not throw
+
+  Scenario: Repo config cannot redirect the gateway
+    Then the action definition strips gateway inputs from repo config
+
+  Scenario: Repo config cannot enable or re-price triage
+    Then the action definition strips triage options from repo config
+
+  Scenario: A zero budget flows through instead of falling back to the default
+    Given action options with triage enabled model "z-ai/glm-5.3-flash" budget "0" max findings "20"
+    When the triage config is written to a capture dir
+    Then the triage config is enabled
+    And the triage budget is 0 usd
+
   Scenario: Vanilla cwe list flows into the config
     Given action options with triage enabled and vanilla cwe list "22, 327"
     When the triage config is written to a capture dir
@@ -43,8 +72,18 @@ Feature: Triage action config plumbing
     When the triage summaries are read
     Then the summary line is empty
 
-  Scenario: The OpenRouter key is scoped to the reviewdog invocation
+  Scenario: A missing capture dir fails open
+    Given no capture dir at all
+    When the triage summaries are read
+    Then the summary line is empty
+
+  Scenario: The gateway key is scoped to the reviewdog invocation
     Given the action definition files
-    Then the github-script step env does not carry OPENROUTER_API_KEY
-    And the reviewdog runCommand env carries OPENROUTER_API_KEY from the inputs
+    Then the github-script step env does not carry OPENAI_API_KEY
+    And the reviewdog runCommand env carries OPENAI_API_KEY from the inputs
     And the reviewdog script scopes the key to the triage filter only
+
+  Scenario: An explicit gateway base URL input is wired to the triage stage
+    Given the action definition files
+    Then the action definition declares the openai_base_url input
+    And the reviewdog runCommand env carries OPENAI_BASE_URL from the inputs

@@ -10,10 +10,13 @@ export SEC_ACTION_DEBUG=$SEC_ACTION_DEBUG
 ASSIGNEES=$(echo "$ASSIGNEES" | sed 's|[^ ]\+|@&|g' | tr -s '\n' ' ')
 export ASSIGNEES
 
-# OPENROUTER_API_KEY must reach only the triage filter, never the scanner
-# runner children (opengrep, pip-audit, ...) spawned below.
-TRIAGE_KEY="${OPENROUTER_API_KEY:-}"
-unset OPENROUTER_API_KEY
+# OPENAI_API_KEY must reach only the triage filter, never the scanner
+# runner children (opengrep, pip-audit, ...) spawned below; the gateway
+# redirect (OPENAI_BASE_URL) belongs to the filter alone as well.
+TRIAGE_KEY="${OPENAI_API_KEY:-}"
+TRIAGE_BASE_URL="${OPENAI_BASE_URL:-}"
+unset OPENAI_API_KEY
+unset OPENAI_BASE_URL
 
 RUNNERS="safesvg opengrep sveltegrep npm-audit pip-audit" # disabled: tfsec brakeman
 
@@ -29,7 +32,7 @@ if [ -n "${GITHUB_BASE_REF+set}" ]; then
 
     for runner in $RUNNERS; do
         # agentic FP triage: drop suppressed findings, annotate others (fail-open)
-        OPENROUTER_API_KEY="$TRIAGE_KEY" "$SCRIPTPATH/reviewdog/triage-filter.sh" "$runner" "$runner.log" || true
+        OPENAI_API_KEY="$TRIAGE_KEY" OPENAI_BASE_URL="$TRIAGE_BASE_URL" "$SCRIPTPATH/reviewdog/triage-filter.sh" "$runner" "$runner.log" --workspace "${GITHUB_WORKSPACE:-$PWD}" || true
         "$SCRIPTPATH/reviewdog/post-findings.sh" "$runner"
         grep -H "" "$runner.log" >>reviewdog.log || true
         echo -n "$runner: "

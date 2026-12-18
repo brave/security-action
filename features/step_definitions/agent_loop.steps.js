@@ -180,6 +180,9 @@ Then('the messages sent to the model include a user nudge', function () {
     req.messages.some(m => m.role === 'user' && m.content.includes('Return your final result through the done tool'))
   )
   assert.ok(found, 'no user nudge message found')
+  const assistant = this.params.requests.flatMap((r) => r.messages).find((m) => m.role === 'assistant')
+  assert.ok(assistant, 'expected an assistant message before the nudge')
+  assert.ok(!('tool_calls' in assistant), 'assistant message must not carry an empty tool_calls array')
 })
 
 Then('every chat request carried the tool schemas view, grep, find, done', function () {

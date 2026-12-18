@@ -10,8 +10,15 @@
 set -uo pipefail
 
 SCRIPTPATH="$(cd "$(dirname "$0")" && pwd)"
-RUNNER="${1:?usage: triage-filter.sh <runner> <log>}"
-LOG="${2:?usage: triage-filter.sh <runner> <log>}"
+RUNNER="${1:?usage: triage-filter.sh <runner> <log> [--workspace <dir>]}"
+LOG="${2:?usage: triage-filter.sh <runner> <log> [--workspace <dir>]}"
+
+# reviewdog.sh passes the checkout root explicitly; without this the filter
+# would fall back to the wrapper's cwd, which may differ from the repo root.
+WORKSPACE="${PWD}"
+if [ "${3:-}" = "--workspace" ]; then
+  WORKSPACE="${4:-$WORKSPACE}"
+fi
 
 CAPTURE_DIR="${RUNNER_TEMP:-/tmp}/security-action"
 
@@ -21,6 +28,7 @@ node "$SCRIPTPATH/../../scripts/triage-filter.mjs" \
     --runner "$RUNNER" \
     --log "$LOG" \
     --config "$CAPTURE_DIR/triage-config.json" \
+    --workspace "$WORKSPACE" \
     --out "$LOG" \
     >"$CAPTURE_DIR/${RUNNER}-triage-summary.json" \
     2>"$CAPTURE_DIR/${RUNNER}-triage.stderr.log" || true

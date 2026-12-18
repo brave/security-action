@@ -66,7 +66,9 @@ def main(_run=subprocess.run, _which=shutil.which, _mkdtemp=tempfile.TemporaryDi
                         raise
                     if source:
                         source = f"<br /><br />See {source}"
-                    cwe = (via.get("cwe") or [""])[0]
+                    cwe_raw = via.get("cwe") or [""]
+                    # Defensive: some pips return a plain string, not a list.
+                    cwe = cwe_raw[0] if isinstance(cwe_raw, list) else cwe_raw
                     rule_id = via.get("name") or via.get("source") or "unknown"
                     comment = f"<!-- Category: security, CWE: {cwe}, Rule: npm-advisory-{rule_id} -->"
                     print(f"{severity}:{lock_path}:{line} {via.get('title')}{source}{comment}")

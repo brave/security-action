@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import { formatTask } from './task.js'
 import { runAgent } from './harness/agent.js'
 import { createToolRegistry } from './harness/tools.js'
+import { createPathGuard } from './contain.js'
 import { parseVerdict, unknownVerdict } from './verdict.js'
 
 /**
@@ -69,10 +70,16 @@ export async function runBenchmark ({
         const reach = makeReach ? makeReach(item) : null
         const exec = makeExec ? makeExec(item) : null
         const tools = createToolRegistry({ root: item.repoRoot, fsi, reach, exec, search: websearch })
+        // caseJson.file comes from the scan log (untrusted): keep the task's
+        // primary file read inside the same path guard as the tools.
+        const guard = createPathGuard({ root: item.repoRoot, fsi })
         const task = formatTask({
           caseJson: item.caseJson,
           repoRoot: item.repoRoot,
-          readFile: fsi ? fsi.readFileSync : () => { throw new Error('no fs') },
+          readFile: (p) => {
+            const rel = p.startsWith(`${item.repoRoot}/`) ? p.slice(item.repoRoot.length + 1) : p
+            return fsi.readFileSync(guard.join(guard.assertContained(rel)))
+          },
           agent,
           tools
         })
@@ -87,6 +94,7 @@ export async function runBenchmark ({
       caseId: item.caseId,
       dataset: item.dataset,
       label: item.label,
+      route: mode,
       cwe: item.cwe,
       verdict: outcome.verdict,
       stopped: outcome.stopped,
@@ -103,10 +111,16 @@ export async function runBenchmark ({
 }
 
 async function runVanilla ({ chat, model, item, agent, caseId, fsi, signal }) {
+  // Vanilla still goes through the path guard: a committed symlink could
+  // otherwise point outside the repo (env vars, credentials).
+  const guard = createPathGuard({ root: item.repoRoot, fsi })
   const task = formatTask({
     caseJson: item.caseJson,
     repoRoot: item.repoRoot,
-    readFile: fsi ? fsi.readFileSync : () => { throw new Error('no fs') },
+    readFile: (p) => {
+      const rel = p.startsWith(`${item.repoRoot}/`) ? p.slice(item.repoRoot.length + 1) : p
+      return fsi.readFileSync(guard.join(guard.assertContained(rel)))
+    },
     agent: 'llm'
   })
   const usage = { promptTokens: 0, completionTokens: 0, cost: 0 }

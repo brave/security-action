@@ -1,4 +1,5 @@
 // Reachability evidence for the triage harness.
+import { createPathGuard } from './contain.js'
 //
 // Two substrates:
 // 1. Scanner rule inspection: opengrep rules that declare taint mode
@@ -73,6 +74,13 @@ function listFiles (fsi, root, extRe = SOURCE_EXT_RE) {
     }
     for (const entry of entries) {
       const full = `${dir}/${entry}`
+      // Never descend through symlinks: a symlinked directory could expand
+      // outside the repo (reads are still contained, but listing leaks names).
+      if (fsi.lstatSync) {
+        try {
+          if (fsi.lstatSync(full).isSymbolicLink()) continue
+        } catch { /* treat as unreadable entry; readdir below decides */ }
+      }
       let sub
       try {
         sub = fsi.readdirSync(full)
@@ -206,17 +214,15 @@ export async function loadOgRuleModes ({ fsi, root }) {
 
 export function createReachTool ({ ogRules = {}, fsi, root, entries, maxDepth }) {
   // Finding paths are repo-relative (SARIF/scan output) or already carry the
-  // root prefix (tool listings); resolve against root. Same containment rule
-  // as the harness tools: no `..` segments and no paths outside the root —
-  // the model supplies `file`.
+  // root prefix (tool listings); strip the prefix, then apply the same shared
+  // containment rules as the harness tools — the model supplies `file`.
+  const rootPrefix = root.replace(/\/$/, '')
+  const { assertContained } = createPathGuard({ root, fsi })
   const resolve = (p) => {
     let s = String(p)
-    const rootPrefix = root.replace(/\/$/, '')
     if (s.startsWith(rootPrefix + '/')) s = s.slice(rootPrefix.length + 1)
-    if (s.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(s)) {
-      throw new Error('path outside repo root')
-    }
-    return `${rootPrefix}/${s.replace(/^\//, '')}`
+    const rel = assertContained(s)
+    return `${rootPrefix}/${rel.replace(/^\//, '')}`
   }
   return {
     async run ({ file, line, ruleId }) {

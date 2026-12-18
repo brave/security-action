@@ -32,6 +32,11 @@ Feature: Harness tool registry
     When the view tool runs with file "app/secret"
     Then the tool fails with error "path outside repo root"
 
+  Scenario: View refuses a symlink into git metadata
+    Given a symlink "app/gitcfg" pointing at "/repo/.git/config"
+    When the view tool runs with file "app/gitcfg"
+    Then the tool fails with error "path outside repo root"
+
   Scenario: View refuses absolute paths
     When the view tool runs with file "/etc/passwd"
     Then the tool fails with error "path outside repo root"
@@ -131,6 +136,31 @@ Feature: Harness tool registry
     When the glob helper matches "src/**/*.java" against "src/App.txt"
     Then the glob result is "false"
 
+  Scenario: The glob helper collapses repeated double-star segments
+    When the glob helper matches "**/**/**/**/**/**/END" against "a/b/END"
+    Then the glob result is "true"
+
+  Scenario: The glob helper stays consistent after collapsing spans
+    When the glob helper matches "**/**/*.java" against "a/b/App.java"
+    Then the glob result is "true"
+    And the glob helper matches "**/**/*.java" against "App.java"
+    Then the glob result is "true"
+    And the glob helper matches "**/**/*.java" against "a/App.java"
+    Then the glob result is "true"
+
+  Scenario: The glob helper rejects runaway wildcard counts
+    When the glob helper compiles "*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a"
+    Then the glob helper fails with error "glob too complex (max 16 wildcards)"
+
+  Scenario: The glob helper rejects oversized patterns
+    When the glob helper compiles "a/x"
+    And the glob helper compiles a pattern that is too long
+    Then the glob helper fails with error "glob too long (max 256 chars)"
+
+  Scenario: Grep rejects catastrophic regexes
+    When the grep tool runs with pattern "(a+)+$"
+    Then the tool fails with error "unsafe regex (catastrophic backtracking risk)"
+
   Scenario: Grep rejects patterns that are too long
     When the grep tool runs with a pattern longer than 256 chars
     Then the tool fails with error "grep pattern too long (max 256 chars)"
@@ -145,3 +175,21 @@ Feature: Harness tool registry
     When the grep tool runs with pattern "needle" and glob "**"
     Then the tool output contains "src/small.js"
     And the tool output does not contain "src/big.js"
+
+  Scenario: View refuses to read git metadata
+    When the view tool runs with file ".git/config"
+    Then the tool fails with error "path outside repo root"
+
+  Scenario: Grep cannot target git metadata
+    When the grep tool runs with pattern "extraheader" and glob ".git/**"
+    Then the tool fails with error "path outside repo root"
+
+  Scenario: Find does not list files behind a symlinked directory
+    Given a symlink "outside" pointing at "/etc"
+    When the find tool runs with pattern "**/*.txt"
+    Then the tool output does not contain "/etc"
+
+  Scenario: Find does not descend through a symlinked directory
+    Given a symlink "linked" pointing at "/etc"
+    When the find tool runs with pattern "**"
+    Then the tool output does not contain "linked"

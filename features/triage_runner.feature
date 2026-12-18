@@ -23,6 +23,16 @@ Feature: Benchmark runner
     And the result verdict label is "FP"
     And the first request content contains "class A {}"
 
+  Scenario: A task file outside the repo is not read
+    Given a queue with 1 item rooted at "/repo"
+    And the queue item file is "../../etc/passwd"
+    And a scripted model that answers a plain-content verdict
+    And an agentic runner with max turns 8
+    When the runner executes the queue
+    Then the run yields 1 result
+    And the first request content contains "<file content unavailable>"
+    And the first request content does not contain "root:x:0:0"
+
   Scenario: Provider error marks the item UNKNOWN and continues
     Given a queue with 3 items
     And a scripted model that raises provider error on item 2

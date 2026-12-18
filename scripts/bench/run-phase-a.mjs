@@ -60,8 +60,8 @@ const existsDir = (p) => p && fs.existsSync(p) && fs.statSync(p).isDirectory()
 async function main () {
   const args = parseArgs(process.argv.slice(2))
   loadEnv()
-  const apiKey = process.env.OPENROUTER_API_KEY
-  if (!apiKey) { console.error('OPENROUTER_API_KEY missing (.env)'); process.exit(1) }
+  const apiKey = process.env.OPENAI_API_KEY
+  if (!apiKey) { console.error('OPENAI_API_KEY missing (.env)'); process.exit(1) }
 
   const models = (args.models ?? 'z-ai/glm-5.3-flash').split(',')
   const modes = (args.modes ?? 'agentic,vanilla').split(',')
@@ -93,7 +93,7 @@ async function main () {
   const { runBenchmark } = await import(path.join(ROOT, 'src/triage/runner.js'))
   const { computeMetrics } = await import(path.join(ROOT, 'src/triage/metrics.js'))
 
-  const baseUrl = args['base-url'] || process.env.OPENROUTER_BASE_URL || undefined
+  const baseUrl = args['base-url'] || process.env.OPENAI_BASE_URL || undefined
   const client = createOpenRouterClient({ apiKey, budgetUsd, ...(baseUrl ? { baseUrl } : {}), sleep: (ms) => new Promise((_resolve) => setTimeout(_resolve, ms)) })
   const reasoningEffort = args['reasoning-effort']
   const reasoning = !reasoningEffort
@@ -113,7 +113,8 @@ async function main () {
   const makeFsi = (repoRoot) => ({
     readFileSync: (p) => fs.readFileSync(p, 'utf8'),
     readdirSync: (dir) => fs.readdirSync(dir),
-    realpathSync: (p) => fs.realpathSync(p)
+    realpathSync: (p) => fs.realpathSync(p),
+    lstatSync: (p) => fs.lstatSync(p)
   })
   let makeReach = null
   if (args.reach !== undefined) {

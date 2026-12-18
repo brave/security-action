@@ -58,21 +58,12 @@ module.exports = async ({ github, context, inputs, actionPath, core, debug = fal
   const config = await getConfig({ owner: context.repo.owner, repo: context.repo.repo, path: '.github/security-action.json', debug, github })
   const properties = await getProperties({ owner: context.repo.owner, repo: context.repo.repo, debug, github, prefix: 'security_action_' })
 
-  const options = Object.assign({
-    enabled: 'true',
-    baseline_scan_only: 'true',
-    assignees: ASSIGNEES,
-    hotwords: HOTWORDS,
-    hotwords_enabled: 'false',
-    codeowners_min_files: '50',
-    codeowners_mode: 'groups',
-    modelscan_enabled: 'all',
-    triage_enabled: 'false',
-    triage_model: 'z-ai/glm-5.3-flash',
-    triage_budget_usd: '1.00',
-    triage_max_findings: '300',
-    triage_vanilla_cwes: '328,501'
-  }, config, properties, inputs)
+  // SECURITY BEHAVIOR (BDD-pinned): PR-authored repo config can neither
+  // enable/re-price triage nor redirect the LLM gateway — the merge helper
+  // strips those keys from config before applying defaults, properties and
+  // inputs (maintainer-controlled).
+  const buildOptions = require('./mergeOptions.cjs')
+  const options = buildOptions({ config, properties, inputs, assignees: ASSIGNEES, hotwords: HOTWORDS })
 
   options.enabled = options.enabled === 'true'
   options.hotwords_enabled = options.hotwords_enabled === 'true'
@@ -194,9 +185,8 @@ module.exports = async ({ github, context, inputs, actionPath, core, debug = fal
     const env = { ...process.env }
     delete env.GITHUB_BASE_REF
     env.PATH = `${actionPath}/.venv/bin:${process.env.PATH}`
-    // Scope the LLM gateway key to the reviewdog invocation only — the
-    // triage filter inside reviewdog.yml is the sole consumer.
-    if (inputs.openrouter_api_key) env.OPENROUTER_API_KEY = inputs.openrouter_api_key
+    // No gateway credentials here: the full-scan path never runs the triage
+    // filter (triage-filter.sh is gated on GITHUB_BASE_REF in reviewdog.sh).
     await runCommand(`${actionPath}/assets/reviewdog.sh`, { env })
     debugLog('Reviewdog full step completed')
   }
@@ -299,7 +289,8 @@ module.exports = async ({ github, context, inputs, actionPath, core, debug = fal
     }
     // Scope the LLM gateway key to the reviewdog invocation only — the
     // triage filter inside reviewdog.yml is the sole consumer.
-    if (inputs.openrouter_api_key) env.OPENROUTER_API_KEY = inputs.openrouter_api_key
+    if (inputs.openai_api_key) env.OPENAI_API_KEY = inputs.openai_api_key
+    if (options.openai_base_url) env.OPENAI_BASE_URL = options.openai_base_url
     await runCommand(`${actionPath}/assets/reviewdog.sh`, { env })
     debugLog('Reviewdog PR step completed')
 

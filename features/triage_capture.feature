@@ -22,6 +22,7 @@ Feature: Triage capture wiring
     And the reviewdog script calls the triage filter for "npm-audit" before post-findings
     And the reviewdog script calls the triage filter for "pip-audit" before post-findings
     And the triage filter call is fail-open
+    And the triage filter wrapper forwards the workspace to the filter
 
   Scenario: The triage filter wrapper is executable
     Then the triage filter wrapper has the executable bit set

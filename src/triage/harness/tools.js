@@ -1,15 +1,30 @@
+import { safeRegex } from 'safe-regex2'
+import { createPathGuard } from '../contain.js'
+
 /**
  * Minimal glob to RegExp: a double-star followed by a slash spans zero or
  * more directories, a single star stays within one path segment, a question
  * mark matches a single character.
  */
 export function globToRegExp (pattern) {
+  if (pattern.length > 256) {
+    throw new Error('glob too long (max 256 chars)')
+  }
+  // Collapse consecutive '**/' spans first: '**/**/**/**/END' would compile
+  // to overlapping '.*' segments whose backtracking is exponential on
+  // non-matching paths (semgrep ReDoS finding).
+  const collapsed = pattern.replace(/(?:\*\*\/)+/g, '**/')
+  let stars = 0
+  for (const c of collapsed) if (c === '*') stars++
+  if (stars > 16) {
+    throw new Error('glob too complex (max 16 wildcards)')
+  }
   let out = ''
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i]
+  for (let i = 0; i < collapsed.length; i++) {
+    const c = collapsed[i]
     if (c === '*') {
-      if (pattern[i + 1] === '*') {
-        if (pattern[i + 2] === '/') {
+      if (collapsed[i + 1] === '*') {
+        if (collapsed[i + 2] === '/') {
           out += '(?:[^/]+/)*'
           i += 2
         } else {
@@ -39,33 +54,9 @@ export function globToRegExp (pattern) {
  */
 export function createToolRegistry ({ root, fsi, exec = null, search = null, reach = null, maxOutputChars = 20000 } = {}) {
   const join = (p) => `${root.replace(/\/$/, '')}/${String(p).replace(/^\//, '')}`
-  // Model-supplied paths must stay inside the repo root: no absolute paths
-  // and no `..` segments (a view of ../../proc/self/environ would leak the
-  // runner's environment, secrets included). Returns the unmodified string —
-  // callers still use it as a repo-relative path.
-  const safeRel = (p) => {
-    const s = String(p)
-    if (s.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(s)) {
-      throw new Error('path outside repo root')
-    }
-    return s
-  }
-
-  // Symlinks can escape the root textually: a repo file `x -> /etc/passwd`
-  // passes safeRel and readFileSync follows the link. When the fsi surface
-  // exposes realpathSync, every read path is resolved and must stay inside
-  // the resolved root. Without realpathSync (minimal fake fsi) only the
-  // textual check applies.
-  const realRoot = fsi.realpathSync ? fsi.realpathSync(root) : null
-  const assertContained = (p) => {
-    const rel = safeRel(p)
-    if (!fsi.realpathSync) return rel
-    const target = fsi.realpathSync(join(rel))
-    if (target !== realRoot && !target.startsWith(`${realRoot}/`)) {
-      throw new Error('path outside repo root')
-    }
-    return rel
-  }
+  // Model-supplied paths must stay inside the repo root — shared guard
+  // (no absolute paths, no `..` segments, no .git, symlink containment).
+  const { safeRel, assertContained } = createPathGuard({ root, fsi })
 
   const listFiles = (dir) => {
     const out = []
@@ -74,6 +65,13 @@ export function createToolRegistry ({ root, fsi, exec = null, search = null, rea
       // skipping them keeps the walk bounded.
       if (entry === 'node_modules' || entry === '.git') continue
       const full = `${dir}/${entry}`
+      // Never descend through symlinks: a symlinked directory could expand
+      // outside the repo (reads are still contained, but listing leaks names).
+      if (fsi.lstatSync) {
+        try {
+          if (fsi.lstatSync(full).isSymbolicLink()) continue
+        } catch { /* treat as unreadable entry; readdir below decides */ }
+      }
       if (out.length >= 5000) break
       let entries
       try {
@@ -83,7 +81,7 @@ export function createToolRegistry ({ root, fsi, exec = null, search = null, rea
         continue
       }
       if (entries.length === 0) out.push(full)
-      else out.push(...listFiles(full))
+      else for (const e of listFiles(full)) { if (out.length >= 5000) break; out.push(e) }
     }
     return out
   }
@@ -114,7 +112,11 @@ export function createToolRegistry ({ root, fsi, exec = null, search = null, rea
       } catch (err) {
         throw new Error(`invalid regex: ${err.message}`)
       }
+      // catastrophic backtracking cannot be aborted inside the sync loop
+      if (!safeRegex(re)) throw new Error('unsafe regex (catastrophic backtracking risk)')
       const globRe = args.glob ? globToRegExp(safeRel(args.glob)) : null
+      // compiled globs have bounded star height by grammar; the wildcard cap
+      // (16) bounds backtracking polynomial degree, paths are short
       const matches = []
       for (const path of listFiles(root)) {
         const rel = path.slice(root.length + 1)
@@ -146,7 +148,9 @@ export function createToolRegistry ({ root, fsi, exec = null, search = null, rea
     },
 
     done (args) {
-      return args
+      // Tool output only matters on the retry path; keep it JSON, not
+      // '[object Object]'.
+      return JSON.stringify(args ?? null)
     }
   }
 
@@ -218,7 +222,7 @@ export function createToolRegistry ({ root, fsi, exec = null, search = null, rea
           }
         },
         exec: {
-          description: 'Run a sandboxed command in the repository (read-only egress).',
+          description: 'Run a sandboxed command in the repository (Landlock blocks TCP egress; UDP/DNS are not blocked — no secrets in env; repo read-only, scratch dir writable).',
           parameters: {
             type: 'object',
             properties: { command: { type: 'string' } },

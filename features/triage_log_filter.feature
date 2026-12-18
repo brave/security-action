@@ -35,6 +35,34 @@ Feature: Triage log filter
     And the suppressed count is 1
     And the annotated count is 1
 
+  Scenario: Token shapes in the model reason are redacted
+    Given a triage row for "app/tok.js" line 3 with message "secret scan" verdict "TP" confidence "high" reason "token ghp_1234567890abcdef123 and github_pat_ABCDEFGHIJKLMNOPQRSTUVWX leaked"
+    And a reviewdog log line "E:app/tok.js:3 secret scan<br><br>Source: brave/security-action<br><br><!-- Category: security, CWE: CWE-79, Rule: x -->,null"
+    When the log is filtered by triage verdicts
+    Then the triage note does not contain "ghp_1234567890abcdef123"
+    And the triage note contains "[redacted]"
+
+  Scenario: Authorization headers in the model reason are redacted
+    Given a triage row for "app/auth.js" line 3 with verdict "TP" confidence "high" reason "header Authorization: basic eW91cnRva2VuMTIzNDU2Nzg="
+    And a reviewdog log line "E:app/auth.js:3 reflected value<br><br>Source: brave/security-action<br><br><!-- Category: security, CWE: CWE-79, Rule: x -->,null"
+    When the log is filtered by triage verdicts
+    Then the triage note does not contain "eW91cnRva2Vu"
+    And the triage note contains "[redacted]"
+
+  Scenario: Model reason cannot autolink URLs or issue refs
+    Given a triage row for "app/link.js" line 3 with verdict "TP" confidence "high" reason "see https://evil.example/x, issue #123 and brave/foo#456"
+    And a reviewdog log line "E:app/link.js:3 reflected value<br><br>Source: brave/security-action<br><br><!-- Category: security, CWE: CWE-79, Rule: x -->,null"
+    When the log is filtered by triage verdicts
+    Then the triage note contains "evil.example"
+    And the triage note does not contain "://"
+    And the triage note does not contain "#123"
+
+  Scenario: The note lands before the assignee suffix
+    Given a triage row for "app/assign.js" line 3 with verdict "TP" confidence "high" reason "annotated finding"
+    And a reviewdog log line "E:app/assign.js:3 reflected value<br><br>Source: brave/security-action<br><br><!-- Category: security, CWE: CWE-79, Rule: x -->,@alice @bob"
+    When the log is filtered by triage verdicts
+    Then the log line for "app/assign.js" line 3 contains "annotated finding,@alice @bob"
+
   Scenario: A suppression never drops a co-located keep
     Given a triage row for "app/render.js" line 42 with verdict "TP" confidence "high" reason "input is escaped upstream"
     And a reviewdog log with 3 lines
@@ -47,11 +75,11 @@ Feature: Triage log filter
 
   Scenario: An untriaged finding on the same location is not hijacked by a triaged row
     Given a triage row for "app/dup.js" line 9 with message "Unescaped value" verdict "FP" confidence "high" reason "safe"
-    And a reviewdog log with a second finding on "app/dup.js" line 9 with message "Different rule hit"
+    And a reviewdog log with two findings on "app/dup.js" line 9: "Unescaped value" and "Different rule hit"
     When the log is filtered by triage verdicts
     Then the "Unescaped value" finding is dropped
     And the "Different rule hit" finding is unchanged
-    And the suppressed locations are "app/render.js:42"
+    And the suppressed locations are "app/dup.js:9"
 
   Scenario: Log lines without a match are kept
     Given a reviewdog log with a malformed line
@@ -80,4 +108,27 @@ Feature: Triage log filter
     And a reviewdog log with a line for "app/evil.js" line 5
     When the log is filtered by triage verdicts
     Then the filtered log has 1 lines
-    And the log line for "app/evil.js" line 5 contains "line one line two -- > injected"
+    And the log line for "app/evil.js" line 5 contains "line one line two -- &gt; injected"
+
+  Scenario: Model reason cannot inject markup or mentions
+    Given a triage row with a multiline reason for "app/evil.js" line 5:
+      """
+      <a href="evil">tag</a> ping @user #123
+      """
+    And a reviewdog log with a line for "app/evil.js" line 5
+    When the log is filtered by triage verdicts
+    Then the triage note does not contain "<a"
+    And the triage note does not contain "@user"
+    And the triage note contains "&lt;a"
+    And the triage note contains "@​user"
+
+  Scenario: Identical duplicate findings pair one row per line
+    Given a triage row for "app/dup.js" line 9 with message "Bad eval" verdict "FP" confidence "high" reason "drop me"
+    And a triage row for "app/dup.js" line 9 with message "Bad eval" verdict "TP" confidence "high" reason "keep me"
+    And a reviewdog log with two identical findings on "app/dup.js" line 9
+    When the log is filtered by triage verdicts
+    Then the filtered log has 1 lines
+    And the suppressed count is 1
+    And the annotated count is 1
+    And the triage note contains "TP/high — keep me"
+    And the triage note does not contain "drop me"

@@ -13,13 +13,19 @@
  */
 export const DEFAULT_SUPPRESS_CWES = ['78', '79', '89']
 
-export function policyDecision (verdict, { cwe = null, allowCwes } = {}) {
+// Dependency advisories are suppressed by upgrading packages, not by code
+// inspection; an LLM "FP" on a CVE entry would hide real risk, so these
+// runners only ever annotate.
+export const NO_SUPPRESS_RUNNERS = new Set(['npm-audit', 'pip-audit'])
+
+export function policyDecision (verdict, { cwe = null, allowCwes, runner } = {}) {
   const allow = Array.isArray(allowCwes) ? allowCwes : DEFAULT_SUPPRESS_CWES
   if (
     verdict?.label === 'FP' &&
     verdict.confidence === 'high' &&
     Array.isArray(verdict.evidence) &&
     verdict.evidence.length > 0 &&
+    !NO_SUPPRESS_RUNNERS.has(runner) &&
     (cwe !== null && allow.includes(String(cwe)))
   ) return 'suppress'
   if (verdict?.label === 'TP') return 'keep'

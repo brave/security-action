@@ -63,8 +63,8 @@ const rel = (p) => path.join(ROOT, p)
 async function main () {
   const args = parseArgs(process.argv.slice(2))
   loadEnv()
-  const apiKey = process.env.OPENROUTER_API_KEY
-  if (!apiKey) { console.error('OPENROUTER_API_KEY missing (.env)'); process.exit(1) }
+  const apiKey = process.env.OPENAI_API_KEY
+  if (!apiKey) { console.error('OPENAI_API_KEY missing (.env)'); process.exit(1) }
 
   const models = (args.models ?? 'z-ai/glm-5.3-flash').split(',')
   const sampleFp = Number(args['sample-fp'] ?? 100)
@@ -278,7 +278,7 @@ async function postfilter (args, genRows, model, ctx) {
     maxTurns: 16,
     budgetUsd: ctx.budgetUsd,
     initialSpendUsd: ctx.client.totalSpendUsd,
-    makeFsi: (root) => ({ readFileSync: (p) => fs.readFileSync(p, 'utf8'), readdirSync: (d) => fs.readdirSync(d), realpathSync: (p) => fs.realpathSync(p) }),
+    makeFsi: (root) => ({ readFileSync: (p) => fs.readFileSync(p, 'utf8'), readdirSync: (d) => fs.readdirSync(d), realpathSync: (p) => fs.realpathSync(p), lstatSync: (p) => fs.lstatSync(p) }),
     makeReach: null,
     makeExec: args.exec ? ctx.makeExec : null,
     websearch: ctx.websearch,

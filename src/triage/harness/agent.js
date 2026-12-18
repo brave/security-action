@@ -25,15 +25,17 @@ function extractUsage (res, usage) {
 }
 
 function pushAssistant (messages, res, calls) {
-  messages.push({
-    role: 'assistant',
-    content: res?.content ?? null,
-    tool_calls: calls.map((call, i) => ({
+  const msg = { role: 'assistant', content: res?.content ?? null }
+  // OpenAI-compatible endpoints reject an empty tool_calls array (400) — omit
+  // it when the model replied with plain content.
+  if (calls.length > 0) {
+    msg.tool_calls = calls.map((call, i) => ({
       id: call.id ?? `call_${i}`,
       type: 'function',
       function: { name: call.name, arguments: call.arguments }
     }))
-  })
+  }
+  messages.push(msg)
 }
 
 /**

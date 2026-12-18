@@ -35,10 +35,10 @@ Given('a triage row for {string} line {int} with message {string} verdict {strin
   this.params.rows.push(row(file, lineNo, label, confidence, reason, message))
 })
 
-Given('a reviewdog log with a second finding on {string} line {int} with message {string}', function (file, lineNo, message) {
+Given('a reviewdog log with two findings on {string} line {int}: {string} and {string}', function (file, lineNo, first, second) {
   this.params.logLines = [
-    'E:app/render.js:42 Unescaped value rendered into HTML<br>Source: brave/security-action',
-    `E:${file}:${lineNo} ${message}<br>Source: brave/security-action`
+    `E:${file}:${lineNo} ${first}<br>Source: brave/security-action`,
+    `E:${file}:${lineNo} ${second}<br>Source: brave/security-action`
   ]
 })
 
@@ -66,6 +66,10 @@ Given('a reviewdog log with 3 lines', function () {
 
 Given('a reviewdog log with a line for {string} line {int}', function (file, lineNo) {
   this.params.logLines = [`E:${file}:${lineNo} Finding on long file<br>Source: x`]
+})
+
+Given('a reviewdog log line {string}', function (line) {
+  this.params.logLines = [line]
 })
 
 Given('a reviewdog log with a malformed line', function () {
@@ -116,6 +120,12 @@ Then('the triage note does not contain {string}', function (needle) {
   for (const l of noted) assert.ok(!l.includes(needle), `triage note must not contain ${needle}: ${l}`)
 })
 
+Then('the triage note contains {string}', function (needle) {
+  const noted = this.params.filtered.lines.filter((l) => l.includes('🤖 triage'))
+  assert.ok(noted.length > 0, 'expected a triage note on the filtered log')
+  assert.ok(noted.some((l) => l.includes(needle)), `triage note must contain ${needle}: ${noted.join(' | ')}`)
+})
+
 Then('the log line {string} is kept', function (needle) {
   assert.ok(this.params.filtered.lines.some((l) => l === needle), `expected ${needle} kept`)
 })
@@ -130,4 +140,10 @@ Then('the suppressed count is {int}', function (n) {
 
 Then('the annotated count is {int}', function (n) {
   assert.equal(this.params.filtered.annotatedCount, n)
+})
+
+Given('a reviewdog log with two identical findings on {string} line {int}', function (file, lineNo) {
+  const base = 'Bad eval finding'
+  const line = `E:${file}:${lineNo} ${base}<br>Source: brave/security-action`
+  this.params.logLines = [line, line]
 })

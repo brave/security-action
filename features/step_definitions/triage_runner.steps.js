@@ -137,6 +137,10 @@ Then('the first request content contains {string}', function (needle) {
   assert.ok(String(body).includes(needle), `request content should include ${needle}`)
 })
 
+Then('the first request content does not contain {string}', function (needle) {
+  assert.ok(!String(this.params.firstRequestBody).includes(needle), `request content should not include ${needle}`)
+})
+
 Then('the run result usage is {int} prompt token(s) and {int} completion token(s)', function (p, c) {
   const usage = this.params.run.results[0].usage
   assert.equal(usage.promptTokens, p)
@@ -314,6 +318,10 @@ Then('the later request bodies contain {string}', function (needle) {
 
 Given('a vanilla runner', function () {
   this.params.mode = 'vanilla'
+})
+
+Given('the queue item file is {string}', function (file) {
+  this.params.queue.items[0].caseJson.file = file
 })
 
 When('the runner executes the queue', async function () {

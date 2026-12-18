@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 import buildSandboxedCmd from '../sandboxedCmd.js'
 
 /**
@@ -11,6 +13,12 @@ import buildSandboxedCmd from '../sandboxedCmd.js'
  *   given allowlist), so action secrets never reach agent-run commands
  * - meaningful grants: the repo workspace read-only, the action tree
  *   read-only, a scratch directory read-write for temp files
+ * - no git metadata: landrun grants are additive, so instead of granting the
+ *   whole repo (which includes .git/config and its checkout credential
+ *   extraheader) the repo's top-level entries are granted individually and
+ *   .git is skipped
+ * - strict: the wrapper must fail closed when Landlock is unavailable, never
+ *   degrade to unsandboxed execution of model-authored commands
  *
  * Non-zero exits and timeouts are reported as tool output (the agent can
  * observe and recover); spawn failures fail the tool call.
@@ -22,11 +30,18 @@ export function createExecTool ({
   envAllowlist = ['PATH', 'TMPDIR', 'HOME'],
   timeoutMs = 10000,
   maxOutputChars = 20000,
+  fsi = fs,
   spawnImpl = spawn
 }) {
   if (!repoRoot || !actionPath || !scratchDir) {
     throw new Error('exec tool requires repoRoot, actionPath and scratchDir')
   }
+  // Per-entry read grants let us exclude .git (Landlock has no negative
+  // grants). Granting the repo root wholesale would expose .git/config and
+  // its checkout credential extraheader to model-authored commands.
+  const readDirs = fsi.readdirSync(repoRoot)
+    .filter((entry) => entry !== '.git')
+    .map((entry) => path.join(repoRoot, entry))
   return async function exec (command) {
     if (!command || typeof command !== 'string') {
       throw new Error('exec requires a command')
@@ -34,9 +49,11 @@ export function createExecTool ({
     const sandboxCmd = buildSandboxedCmd({
       actionPath,
       cmd: command,
-      readDirs: [repoRoot],
+      readDirs,
       writeDirs: [scratchDir],
-      egress: false
+      egress: false,
+      strict: true,
+      gitGrant: false
     })
     const env = {}
     for (const key of envAllowlist) {
@@ -47,7 +64,10 @@ export function createExecTool ({
     env.TMPDIR = scratchDir
     let child
     try {
-      child = spawnImpl('bash', ['-c', sandboxCmd], { cwd: repoRoot, env })
+      // detached + process-group kill: SIGKILL on bash alone leaves landrun
+      // and the payload holding the stdout/stderr pipes open, and 'close'
+      // waits on those pipes — a hung grandchild would stall CI forever.
+      child = spawnImpl('bash', ['-c', sandboxCmd], { cwd: repoRoot, env, detached: true })
     } catch (err) {
       throw new Error(`exec failed: ${err.message}`)
     }
@@ -57,11 +77,16 @@ export function createExecTool ({
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill('SIGKILL')
+      try {
+        process.kill(-child.pid, 'SIGKILL')
+      } catch {
+        child.kill('SIGKILL')
+      }
     }, timeoutMs)
     const code = await new Promise((resolve) => {
       child.on('error', (err) => resolve(err))
-      child.on('close', (c) => resolve(c))
+      // 'exit' fires when bash dies; grandchildren may outlive the pipes.
+      child.on('exit', (c) => resolve(c))
     })
     clearTimeout(timer)
     if (code instanceof Error) {

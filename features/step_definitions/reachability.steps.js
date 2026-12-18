@@ -11,7 +11,7 @@ import {
 } from '../../src/triage/reachability.js'
 import { createToolRegistry } from '../../src/triage/harness/tools.js'
 
-function buildFsi (files) {
+function buildFsi (files, symlinks = {}) {
   const dirs = new Set()
   for (const p of Object.keys(files)) {
     let dir = p.split('/').slice(0, -1).join('/')
@@ -20,7 +20,24 @@ function buildFsi (files) {
       dir = dir.split('/').slice(0, -1).join('/')
     }
   }
+  const normalize = (p) => {
+    const parts = []
+    for (const part of p.split('/')) {
+      if (part === '..') parts.pop()
+      else if (part !== '.' && part !== '') parts.push(part)
+    }
+    return '/' + parts.join('/')
+  }
+  const realpath = (p) => {
+    let cur = p
+    for (let hops = 0; hops < 8; hops++) {
+      if (cur in symlinks) cur = symlinks[cur]
+      else break
+    }
+    return normalize(cur)
+  }
   return {
+    realpathSync: realpath,
     readFileSync (path) {
       if (!(path in files)) throw new Error(`ENOENT: ${path}`)
       return files[path]

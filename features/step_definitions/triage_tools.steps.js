@@ -68,7 +68,7 @@ When('the done tool runs with verdict arguments', async function () {
 
 Then('the done tool echoes its arguments', function () {
   assert.equal(this.params.toolResult.ok, true)
-  assert.equal(this.params.toolResult.output, String(this.doneArgs))
+  assert.equal(this.params.toolResult.output, JSON.stringify(this.doneArgs))
 })
 
 Then('the registry exposes the tools {string}', function (expected) {
@@ -111,6 +111,28 @@ When('the glob helper matches {string} against {string}', function (pattern, can
 
 Then('the glob result is {string}', function (expected) {
   assert.equal(this.params.globResult, expected === 'true')
+})
+
+When('the glob helper compiles {string}', function (pattern) {
+  try {
+    globToRegExp(pattern)
+    this.params.globError = null
+  } catch (err) {
+    this.params.globError = err.message
+  }
+})
+
+Then('the glob helper fails with error {string}', function (expected) {
+  assert.equal(this.params.globError, expected)
+})
+
+When('the glob helper compiles a pattern that is too long', function () {
+  try {
+    globToRegExp('a'.repeat(300))
+    this.params.globError = null
+  } catch (err) {
+    this.params.globError = err.message
+  }
 })
 
 When('the view tool runs with file {string}', async function (file) {
@@ -193,6 +215,7 @@ function makeFsi (root, files, dirs, locked, symlinks = {}) {
   }
   return {
     realpathSync: realpath,
+    lstatSync: (p) => ({ isSymbolicLink: () => p in symlinks }),
     readFileSync: (path) => {
       if (locked && locked.has(path)) throw new Error(`locked: ${path}`)
       if (!(path in files)) throw new Error(`file not found: ${path}`)
@@ -202,6 +225,7 @@ function makeFsi (root, files, dirs, locked, symlinks = {}) {
       if (dir === root) {
         const names = new Set()
         for (const key of Object.keys(files)) names.add(key.slice(root.length + 1).split('/')[0])
+        for (const key of Object.keys(symlinks)) names.add(key.slice(root.length + 1).split('/')[0])
         return [...names]
       }
       if (dirs.has(dir)) {

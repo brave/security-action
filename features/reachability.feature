@@ -61,6 +61,18 @@ Feature: Reachability evidence for triage agents
     When the reach tool runs with file "../../etc/passwd" line 1 and rule "java-ssrf"
     Then the tool fails with error "path outside repo root"
 
+  Scenario: Reach tool refuses a symlink that escapes the repo root
+    Given a symlink "src/secret" pointing at "/etc/passwd"
+    And the reach tool is configured
+    When the reach tool runs with file "src/secret" line 1 and rule "java-ssrf"
+    Then the tool fails with error "path outside repo root"
+
+  Scenario: Reach tool refuses a symlink into git metadata
+    Given a symlink "src/gitcfg" pointing at "/repo/.git/config"
+    And the reach tool is configured
+    When the reach tool runs with file "src/gitcfg" line 1 and rule "java-ssrf"
+    Then the tool fails with error "path outside repo root"
+
   Scenario: Opengrep rule modes are loaded from rule YAML files
     Given an opengrep rules directory with taint and search rules
     When the opengrep rule modes are loaded
@@ -84,3 +96,8 @@ Feature: Reachability evidence for triage agents
   Scenario: Registry exposes the reach tool when configured
     Given a tool registry with reach enabled
     Then the registry exposes the tools "view, grep, find, done, reach"
+
+  Scenario: Reach tool refuses git metadata paths
+    Given the reach tool is configured
+    When the reach tool runs with file ".git/config" line 1 and rule "x"
+    Then the tool fails with error "path outside repo root"

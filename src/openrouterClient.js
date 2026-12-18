@@ -23,7 +23,7 @@ export class BudgetExceededError extends Error {
 
 export class MissingApiKeyError extends Error {
   constructor () {
-    super('OPENROUTER_API_KEY is required to create an OpenRouter client')
+    super('OPENAI_API_KEY is required to create an OpenRouter client')
     this.name = 'MissingApiKeyError'
   }
 }

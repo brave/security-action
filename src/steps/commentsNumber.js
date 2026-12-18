@@ -1,5 +1,6 @@
-// regex to match "<!-- Category: <category> -->"
-const categoryRegex = /<!-- Category: ([^<]+) -->/
+// regex to match "<!-- Category: <category>[, CWE..., Rule...] -->" — the
+// enriched comment (CWE/Rule metadata) must still yield the bare category.
+const categoryRegex = /<!-- Category: ([^,]+?)(?: -->|,)/
 
 export default async function commentsNumber ({
   github,

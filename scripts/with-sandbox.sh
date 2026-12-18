@@ -39,7 +39,15 @@ SANDBOX_LSM_PATH="${SANDBOX_LSM_PATH:-/sys/kernel/security/lsm}"
 
 # Split invocation: landrun policy args before "--", command after it.
 LR_ARGS=()
+STRICT=0
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+  # --strict: fail closed even outside CI (used by the triage exec tool, whose
+  # commands must never degrade to an unsandboxed run).
+  if [ "$1" = "--strict" ]; then
+    STRICT=1
+    shift
+    continue
+  fi
   LR_ARGS+=("$1")
   shift
 done
@@ -49,9 +57,9 @@ if [ $# -eq 0 ]; then
 fi
 shift
 
-# No landrun binary: fail closed in CI, degrade locally.
+# No landrun binary: fail closed in CI or strict mode, degrade locally.
 if [ -z "$LANDRUN_BIN" ] || [ ! -x "$LANDRUN_BIN" ]; then
-  if [ "${CI:-}" = "true" ]; then
+  if [ "${CI:-}" = "true" ] || [ "$STRICT" = 1 ]; then
     fail "landrun binary not found (install it via src/installLandrun.js)."
   fi
   warn "landrun binary not found; running unsandboxed (local mode)."
@@ -61,7 +69,7 @@ fi
 # Kernel without Landlock (or unknown LSM list): fail closed in CI, degrade
 # locally. An unreadable LSM list counts as unsupported — do not guess.
 if [ ! -r "$SANDBOX_LSM_PATH" ] || ! grep -qw landlock "$SANDBOX_LSM_PATH"; then
-  if [ "${CI:-}" = "true" ]; then
+  if [ "${CI:-}" = "true" ] || [ "$STRICT" = 1 ]; then
     fail "kernel LSM list at $SANDBOX_LSM_PATH does not include landlock."
   fi
   warn "Landlock not enabled on this kernel; running unsandboxed (local mode)."

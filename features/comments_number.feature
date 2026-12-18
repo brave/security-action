@@ -33,6 +33,12 @@ Feature: Cc comments number
     Then the count is 1
     And the categories are ""
 
+  Scenario: Enriched category comments still yield the bare category
+    Given a current review thread comment "c-1" by "github-actions" with body "found<br>Cc @alice\n<!-- Category: security, CWE: CWE-79: Cross-site Scripting, Rule: javascript/xss -->\n<!-- id -->\n"
+    When counting Cc comments
+    Then the count is 1
+    And the categories are "security"
+
   Scenario: Comments from other authors are excluded
     Given a current review thread comment "c-1" by "octocat" with body "found<br>Cc @alice\n<!-- Category: security -->\n<!-- id -->\n"
     When counting Cc comments

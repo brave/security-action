@@ -1,4 +1,4 @@
-import { Given, When, Then } from '@cucumber/cucumber'
+import { Given, When, Then, After } from '@cucumber/cucumber'
 import assert from 'node:assert/strict'
 import { createExecTool } from '../../src/triage/execTool.js'
 import { createToolRegistry } from '../../src/triage/harness/tools.js'
@@ -28,7 +28,7 @@ function makeFakeSpawn () {
       },
       on: (event, cb) => {
         if (event === 'error' && state.spawnError) cb(new Error(state.spawnError))
-        if (event === 'close') {
+        if (event === 'exit' || event === 'close') {
           if (state.neverExits) { call.closeCb = cb; return }
           call.stdout.forEach((cb2) => cb2('stdout: listing\n'))
           call.stderr.forEach((cb2) => cb2('stderr: missing\n' + 'y'.repeat(5000)))
@@ -56,6 +56,9 @@ Given('an exec tool with a fake spawn', function () {
     scratchDir: this.params.scratchDir,
     timeoutMs: 50,
     maxOutputChars: 2000,
+    fsi: {
+      readdirSync: () => ['src', 'docs', 'README.md']
+    },
     spawnImpl: this.execState.spawn
   })
   this.registry = createToolRegistry({
@@ -66,7 +69,16 @@ Given('an exec tool with a fake spawn', function () {
 })
 
 Given('the process environment carries a secret token', function () {
-  process.env.OPENROUTER_API_KEY = 'sk-test-secret'
+  this.savedApiKey = process.env.OPENAI_API_KEY
+  process.env.OPENAI_API_KEY = 'sk-test-secret'
+})
+
+After(function () {
+  // Env mutations must not leak into later scenarios on failed assertions.
+  if (this.savedTmpdir === undefined) delete process.env.TMPDIR
+  else process.env.TMPDIR = this.savedTmpdir
+  if (this.savedApiKey === undefined) delete process.env.OPENAI_API_KEY
+  else process.env.OPENAI_API_KEY = this.savedApiKey
 })
 
 Given('the process environment has no TMPDIR', function () {
@@ -105,14 +117,11 @@ Then('the spawned env has exactly the keys {string}', function (keys) {
 Then('the spawned env does not contain the secret token', function () {
   const env = JSON.stringify(this.execState.calls[0].opts.env)
   assert.ok(!env.includes('sk-test-secret'))
-  delete process.env.OPENROUTER_API_KEY
 })
 
 Then('the spawned env has TMPDIR pointing at the scratch dir', function () {
   const env = this.execState.calls[0].opts.env
   assert.equal(env.TMPDIR, this.params.scratchDir)
-  if (this.savedTmpdir === undefined) delete process.env.TMPDIR
-  else process.env.TMPDIR = this.savedTmpdir
 })
 
 Then('the spawned cwd is {string}', function (cwd) {

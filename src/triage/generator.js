@@ -4,7 +4,7 @@
  * For every (rule, scoped files) pair a read-only agent inspects the code and
  * reports violations through the done tool as {"findings": [...]}.
  * Findings are rendered as reviewdog enriched log lines
- * (`F:<file>:<line> <message> <!-- Category: <rubric>, CWE: CWE-N, Rule:
+ * (`E:<file>:<line> <message> <!-- Category: <rubric>, CWE: CWE-N, Rule:
  * <name> -->`) so the existing triage chain (logLinesToQueue -> runner ->
  * logFilter) consumes them unchanged.
  */
@@ -50,7 +50,7 @@ export function findingToLogLine ({ rule, finding }) {
   const cwe = finding.cwe ?? (rule.cwe?.[0] ?? null)
   const name = finding.rule ?? rule.name
   const meta = `<!-- Category: ${rule.rubric ?? ''}, CWE: ${cwe ?? ''}, Rule: ${name} -->`
-  return `F:${finding.file}:${finding.line} ${finding.message} ${meta}`
+  return `E:${finding.file}:${finding.line} ${finding.message} ${meta}`
 }
 
 export function formatGenerationTask ({ rule, files }) {

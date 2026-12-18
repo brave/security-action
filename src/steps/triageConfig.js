@@ -7,7 +7,7 @@ import fs from 'node:fs'
  *
  * enabled defaults to false — the triage stage is opt-in per repository.
  * The API key is intentionally NOT written to disk: the filter reads
- * process.env.OPENROUTER_API_KEY (scoped by action.cjs to the reviewdog
+ * process.env.OPENAI_API_KEY (scoped by action.cjs to the reviewdog
  * invocation env).
  */
 export function writeTriageConfig ({ captureDir, options }) {
@@ -15,7 +15,7 @@ export function writeTriageConfig ({ captureDir, options }) {
   const config = {
     enabled: options.triage_enabled === true,
     model: options.triage_model || 'z-ai/glm-5.3-flash',
-    budgetUsd: Number(options.triage_budget_usd) || 1,
+    budgetUsd: options.triage_budget_usd !== '' && Number.isFinite(Number(options.triage_budget_usd)) ? Number(options.triage_budget_usd) : 1,
     maxFindings: Number(options.triage_max_findings) || 300,
     vanillaCwes: options.triage_vanilla_cwes
       ? String(options.triage_vanilla_cwes).split(',').map((c) => c.trim()).filter(Boolean)
@@ -32,12 +32,16 @@ export function writeTriageConfig ({ captureDir, options }) {
  */
 export function readTriageSummaries ({ captureDir }) {
   const summaries = []
-  for (const name of fs.readdirSync(captureDir).filter((n) => n.endsWith('-triage-summary.json')).sort()) {
-    try {
-      summaries.push(JSON.parse(fs.readFileSync(`${captureDir}/${name}`, 'utf8')))
-    } catch {
-      // unreadable summary — skip it, the runner fails open
+  try {
+    for (const name of fs.readdirSync(captureDir).filter((n) => n.endsWith('-triage-summary.json')).sort()) {
+      try {
+        summaries.push(JSON.parse(fs.readFileSync(`${captureDir}/${name}`, 'utf8')))
+      } catch {
+        // unreadable summary — skip it, the runner fails open
+      }
     }
+  } catch {
+    // missing capture dir — nothing was triaged (fail open)
   }
   const suppressed = summaries.reduce((acc, s) => acc + (s.suppressed ?? 0), 0)
   const annotated = summaries.reduce((acc, s) => acc + (s.annotated ?? 0), 0)
