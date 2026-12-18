@@ -10,21 +10,28 @@ export default function buildSandboxedCmd ({
   cmd,
   writeDirs = [],
   readDirs = [],
-  egress = false
+  egress = false,
+  strict = false,
+  gitGrant = true
 }) {
   const grants = [
     `bash ${actionPath}/scripts/with-sandbox.sh`,
-    '--ignore-missing',
-    // read-only action tree, but git metadata writable (refs, worktrees)
-    `--ro "${actionPath}"`,
-    `--rwx "${actionPath}/.git"`
+    '--ignore-missing'
   ]
+  // The triage exec tool runs model-authored commands: an unsandboxed
+  // fallback would execute attacker-steered shell code with runner env.
+  if (strict) grants.push('--strict')
+  // read-only action tree, but git metadata writable (refs, worktrees)
+  grants.push(`--ro "${actionPath}"`)
+  if (gitGrant) grants.push(`--rwx "${actionPath}/.git"`)
   for (const dir of readDirs) grants.push(`--ro "${dir}"`)
   for (const dir of writeDirs) grants.push(`--rwx "${dir}"`)
   // actions/checkout writes a git credential include into $RUNNER_TEMP and
   // links it from .git/config; sandboxed git ops on the checkout die with
-  // "fatal: bad config line" when the include is unreadable.
-  if (process.env.RUNNER_TEMP) grants.push(`--ro "${process.env.RUNNER_TEMP}"`)
+  // "fatal: bad config line" when the include is unreadable. The triage exec
+  // tool (gitGrant: false) must not read it — the credential include IS a
+  // secret.
+  if (process.env.RUNNER_TEMP && gitGrant) grants.push(`--ro "${process.env.RUNNER_TEMP}"`)
   grants.push(
     // git opens /dev/null O_RDWR for its pager plumbing.
     '--rw /dev/null',

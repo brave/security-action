@@ -70,6 +70,26 @@ Feature: Landlock sandbox wrapper
     And stderr mentions "Landlock sandbox unavailable"
     And the command was not executed
 
+  Scenario: Strict mode fails closed without CI when landrun is missing
+    Given no landrun binary is available
+    And the kernel LSM list includes landlock
+    And the wrapper runs locally
+    And the wrapper runs in strict mode
+    When running the wrapper with landrun args "--rw {tmpdir}" and command "/bin/echo hi"
+    Then the exit code is 1
+    And stderr mentions "Landlock sandbox unavailable"
+    And the command was not executed
+
+  Scenario: Strict mode fails closed without CI when the kernel lacks landlock
+    Given the landrun stub is available
+    And the kernel LSM list does not include landlock
+    And the wrapper runs locally
+    And the wrapper runs in strict mode
+    When running the wrapper with landrun args "--rw {tmpdir}" and command "/bin/echo hi"
+    Then the exit code is 1
+    And stderr mentions "Landlock sandbox unavailable"
+    And the command was not executed
+
   Scenario: Environment scrubbing hides secrets from the sandboxed command
     Given the landrun stub is available
     And the kernel LSM list includes landlock
@@ -122,3 +142,9 @@ Feature: Landlock sandbox wrapper
     Then the exit code is 0
     And the sandboxed environment includes "MY_TOOL_REGISTRY" with value "https://reg.example"
     And the sandboxed environment does not include "SANDBOX_FEATURE_CANARY"
+
+  @real-landlock
+  Scenario: Real Landlock denies writes outside the scratch grant
+    Given a real landrun binary is available
+    When running the wrapper for real with a command that writes outside its grants
+    Then the real command failed to write outside the sandbox

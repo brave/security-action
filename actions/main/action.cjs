@@ -58,20 +58,17 @@ module.exports = async ({ github, context, inputs, actionPath, core, debug = fal
   const config = await getConfig({ owner: context.repo.owner, repo: context.repo.repo, path: '.github/security-action.json', debug, github })
   const properties = await getProperties({ owner: context.repo.owner, repo: context.repo.repo, debug, github, prefix: 'security_action_' })
 
-  const options = Object.assign({
-    enabled: 'true',
-    baseline_scan_only: 'true',
-    assignees: ASSIGNEES,
-    hotwords: HOTWORDS,
-    hotwords_enabled: 'false',
-    codeowners_min_files: '50',
-    codeowners_mode: 'groups',
-    modelscan_enabled: 'all'
-  }, config, properties, inputs)
+  // SECURITY BEHAVIOR (BDD-pinned): PR-authored repo config can neither
+  // enable/re-price triage nor redirect the LLM gateway — the merge helper
+  // strips those keys from config before applying defaults, properties and
+  // inputs (maintainer-controlled).
+  const buildOptions = require('./mergeOptions.cjs')
+  const options = buildOptions({ config, properties, inputs, assignees: ASSIGNEES, hotwords: HOTWORDS })
 
   options.enabled = options.enabled === 'true'
   options.hotwords_enabled = options.hotwords_enabled === 'true'
   options.baseline_scan_only = options.baseline_scan_only === 'true'
+  options.triage_enabled = options.triage_enabled === 'true'
   options.debug = options.debug ? (options.debug === 'true') : debug
 
   const debugLog = options.debug ? console.log : () => {}
@@ -188,6 +185,8 @@ module.exports = async ({ github, context, inputs, actionPath, core, debug = fal
     const env = { ...process.env }
     delete env.GITHUB_BASE_REF
     env.PATH = `${actionPath}/.venv/bin:${process.env.PATH}`
+    // No gateway credentials here: the full-scan path never runs the triage
+    // filter (triage-filter.sh is gated on GITHUB_BASE_REF in reviewdog.sh).
     await runCommand(`${actionPath}/assets/reviewdog.sh`, { env })
     debugLog('Reviewdog full step completed')
   }
@@ -266,6 +265,18 @@ module.exports = async ({ github, context, inputs, actionPath, core, debug = fal
     }
 
     // run-reviewdog-pr step
+    // triage stage config: the in-reviewdog filter (triage-filter.sh) reads
+    // this file between the local scan and posting. Fail-open throughout.
+    try {
+      const { writeTriageConfig } = await import(`${actionPath}/src/steps/triageConfig.js`)
+      writeTriageConfig({
+        captureDir: `${process.env.RUNNER_TEMP || '/tmp'}/security-action`,
+        options
+      })
+      debugLog('Triage config written, enabled:', options.triage_enabled)
+    } catch (e) {
+      console.error('Triage config write failed:', e.message)
+    }
     const env = {
       ...process.env,
       PATH: `${actionPath}/.venv/bin:${process.env.PATH}`,
@@ -276,8 +287,23 @@ module.exports = async ({ github, context, inputs, actionPath, core, debug = fal
       PYPI_INDEX_URL: options.pip_audit_pypi_index_url,
       PYPI_INSECURE_HOSTS: options.pip_audit_pypi_insecure_hosts
     }
+    // Scope the LLM gateway key to the reviewdog invocation only — the
+    // triage filter inside reviewdog.yml is the sole consumer.
+    if (inputs.openai_api_key) env.OPENAI_API_KEY = inputs.openai_api_key
+    if (options.openai_base_url) env.OPENAI_BASE_URL = options.openai_base_url
     await runCommand(`${actionPath}/assets/reviewdog.sh`, { env })
     debugLog('Reviewdog PR step completed')
+
+    // triage summaries for Slack (written by triage-filter.sh, may be absent)
+    let triageLine = ''
+    try {
+      const { readTriageSummaries } = await import(`${actionPath}/src/steps/triageConfig.js`)
+      triageLine = readTriageSummaries({
+        captureDir: `${process.env.RUNNER_TEMP || '/tmp'}/security-action`
+      }).line
+    } catch (e) {
+      debugLog('Triage summary read failed:', e.message)
+    }
 
     // comments-after step
     const { number: commentsAfter, categories } = await commentsNumber({ context, github })
@@ -342,7 +368,7 @@ module.exports = async ({ github, context, inputs, actionPath, core, debug = fal
     const channel = options.slack_channel || '#secops-hotspots'
     const repoName = `${context.repo.owner}/${context.repo.repo}`
 
-    const message = `Repository: [${repoName}](https://github.com/${repoName})\npull-request: ${context.payload.pull_request.html_url}\nFindings: ${commentsAfter}`
+    const message = `Repository: [${repoName}](https://github.com/${repoName})\npull-request: ${context.payload.pull_request.html_url}\nFindings: ${commentsAfter}${triageLine}`
 
     let githubToSlack = {}
     try {

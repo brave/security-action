@@ -52,7 +52,8 @@ function runWrapper (world, args) {
     ...world.extraEnv
   }
   if (world.cleanEnv) env.SANDBOX_CLEAN_ENV = '1'
-  const res = spawnSync(WRAPPER, args, { env, encoding: 'utf-8' })
+  const call = world.strict ? ['--strict', ...args] : args
+  const res = spawnSync(WRAPPER, call, { env, encoding: 'utf-8' })
   world.rc = res.status
   world.stdout = res.stdout || ''
   world.stderr = res.stderr || ''
@@ -111,6 +112,10 @@ Given('the wrapper runs in CI', function () {
 
 Given('the wrapper runs locally', function () {
   this.ci = false
+})
+
+Given('the wrapper runs in strict mode', function () {
+  this.strict = true
 })
 
 Given('a command script exiting with {int}', function (code) {
@@ -172,4 +177,37 @@ Then(/the sandboxed environment does not include "([^"]*)"/, function (name) {
 Then(/the sandboxed environment includes "([^"]*)" with value "([^"]*)"/, function (name, value) {
   const lines = stubEnvLines(this)
   assert.ok(lines.includes(`${name}=${value}`), `expected ${name}=${value} in: ${lines.join(' | ')}`)
+})
+
+// Real-Landlock integration (skipped where Landlock/landrun is unavailable,
+// e.g. macOS dev machines and kernels without the LSM).
+Given('a real landrun binary is available', function () {
+  const bin = process.env.LANDRUN_BIN ||
+    (fs.existsSync(path.join(os.homedir(), '.landrun/bin/landrun'))
+      ? path.join(os.homedir(), '.landrun/bin/landrun')
+      : 'landrun')
+  const probe = spawnSync(bin, ['--help'], { encoding: 'utf-8' })
+  const lsm = fs.existsSync('/sys/kernel/security/lsm') &&
+    fs.readFileSync('/sys/kernel/security/lsm', 'utf8').includes('landlock')
+  if (probe.error || lsm === false) {
+    this.attach('skipping: real Landlock unavailable on this host')
+    return 'skipped'
+  }
+  this.realLandrun = bin
+})
+
+When('running the wrapper for real with a command that writes outside its grants', function () {
+  if (!this.realLandrun) return 'skipped'
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-real-'))
+  const res = spawnSync('bash', [
+    WRAPPER, '--ro', process.cwd(), '--rwx', scratch, '--',
+    'bash', '-c', `echo pwned > ${path.join(os.tmpdir(), 'sandbox-escape-probe')}`
+  ], { encoding: 'utf-8' })
+  this.realResult = { status: res.status, err: res.stderr || '' }
+})
+
+Then('the real command failed to write outside the sandbox', function () {
+  if (!this.realLandrun) return 'skipped'
+  assert.notEqual(this.realResult.status, 0, 'write outside grants must fail under Landlock')
+  assert.ok(!fs.existsSync(path.join(os.tmpdir(), 'sandbox-escape-probe')), 'escape file must not exist')
 })
