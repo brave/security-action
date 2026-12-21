@@ -91,11 +91,15 @@ Given('the reconcile runs on {iso-date}', function (date) {
   this.reconcileNow = date
 })
 
-Given('the repo {string} has {int} open alerts', function (repo, count) {
+const givenOpenAlerts = function (repo, count) {
   assert.equal(repo, REPO)
   this.reconcileRepo = repo
   this.reconcileAlerts = Array.from({ length: count }, (_, i) => makeAlert(this, i + 1))
-})
+}
+
+Given('the repo {string} has {int} open alerts', givenOpenAlerts)
+
+Given('the repo {string} has {int} open alert', givenOpenAlerts)
 
 Given('the repo {string} has a critical alert open for {int} days', function (repo, days) {
   assert.equal(repo, REPO)
@@ -107,6 +111,42 @@ Given('the repo {string} has a critical alert open for {int} days', function (re
   ).toISOString()
   this.reconcileRepo = repo
   this.reconcileAlerts = [makeAlert(this, 1, { severity: 'critical', createdAt })]
+})
+
+Given('the repo {string} has a dev-dependency alert with severity {string}', function (repo, severity) {
+  assert.equal(repo, REPO)
+  this.reconcileRepo = repo
+  const n = (this.reconcileAlerts?.length || 0) + 1
+  this.reconcileAlerts = [
+    ...(this.reconcileAlerts || []),
+    makeAlert(this, n, { severity, scope: 'development' })
+  ]
+})
+
+Given('the repo {string} has a dev-dependency alert with EPSS {float}', function (repo, epss) {
+  assert.equal(repo, REPO)
+  this.reconcileRepo = repo
+  const n = (this.reconcileAlerts?.length || 0) + 1
+  this.reconcileAlerts = [
+    ...(this.reconcileAlerts || []),
+    makeAlert(this, n, { severity: 'critical', epss, scope: 'development' })
+  ]
+})
+
+Given('the repo {string} has a dev-dependency alert open for {int} days', function (repo, days) {
+  assert.equal(repo, REPO)
+  // One shared clock with the reconcile run, matching the
+  // runtime 'critical alert open for N days' step above.
+  this.reconcileNow = this.reconcileNow || new Date()
+  const createdAt = new Date(
+    new Date(this.reconcileNow).getTime() - days * 24 * 60 * 60 * 1000
+  ).toISOString()
+  this.reconcileRepo = repo
+  const n = (this.reconcileAlerts?.length || 0) + 1
+  this.reconcileAlerts = [
+    ...(this.reconcileAlerts || []),
+    makeAlert(this, n, { scope: 'development', createdAt })
+  ]
 })
 
 Then('the {string} reaction is cleared from the parent', function (name) {

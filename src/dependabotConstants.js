@@ -90,18 +90,36 @@ export const CRITICAL_REACTION = 'fire'
 export const BOOM_REACTION = 'boom'
 export const EPSS_BOOM_THRESHOLD = 0.5
 
+// A development-dependency alert: the same predicate that appends
+// the ' (dev)' marker to the alert reply (buildRepoMessage).
+// Dev-only findings do not justify parent reactions — dev
+// dependencies do not ship, so they do not page anyone (this
+// mirrors the #secops-hotspots expectation that a repo whose
+// alerts are all dev-scoped stays reaction-free).
+export function isDevScopedAlert (alert) {
+  return alert?.dependency?.scope === 'development'
+}
+
+// The alerts reactions are computed from: everything that is not
+// explicitly development. A missing scope counts as runtime, so a
+// half-shaped alert must not slip out of the reaction logic.
+export function runtimeAlerts (alerts) {
+  return (alerts || []).filter(a => !isDevScopedAlert(a))
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000
 
 // Reaction emoji name for a repo's open alerts at `now`
 // (defaults to the current time), or null when no tier applies.
-// The oldest alert decides; alerts without a usable created_at
-// are ignored, and a repo where none of the alerts carries a
-// parseable timestamp gets no reaction.
+// The oldest runtime alert decides (dev-dependency alerts never
+// count); alerts without a usable created_at are ignored, and a
+// repo where none of the runtime alerts carries a parseable
+// timestamp gets no reaction.
 export function ageReactionForAlerts (alerts, now = new Date()) {
   const t = new Date(now).getTime()
   if (!Number.isFinite(t)) return null
   let oldest = null
-  for (const a of alerts || []) {
+  for (const a of runtimeAlerts(alerts)) {
     // null and undefined are both unusable (new Date(null)
     // would wrongly parse as the 1970 epoch).
     const raw = a ? a.created_at : null
@@ -116,12 +134,12 @@ export function ageReactionForAlerts (alerts, now = new Date()) {
     .pop()?.name ?? null
 }
 
-// Reaction emoji name when any of the repo's open alerts is
-// critical (:fire:), or null. Reads the same severity field
-// the nudge scanner does: the advisory severity, falling back
-// to a top-level one.
+// Reaction emoji name when any of the repo's open runtime alerts
+// is critical (:fire:), or null. Dev-dependency alerts never
+// react. Reads the same severity field the nudge scanner does:
+// the advisory severity, falling back to a top-level one.
 export function criticalReactionForAlerts (alerts) {
-  for (const a of alerts || []) {
+  for (const a of runtimeAlerts(alerts)) {
     if (!a) continue
     if (Severity[a.security_advisory?.severity || a.severity] ===
       Severity.critical) {
@@ -131,11 +149,12 @@ export function criticalReactionForAlerts (alerts) {
   return null
 }
 
-// Reaction emoji name when any of the repo's open alerts is
-// known exploited (:boom:): its CVE is in the KEV catalog
+// Reaction emoji name when any of the repo's open runtime alerts
+// is known exploited (:boom:): its CVE is in the KEV catalog
 // (`kevCves`, fetched via fetchKevCves in exploitedVulns.js)
 // or its EPSS percentage is at or above EPSS_BOOM_THRESHOLD.
-// Advisory epss is the live REST shape
+// Dev-dependency alerts never react. Advisory epss is the live
+// REST shape
 // {percentage: 0..1 fraction, percentile} — the fraction is
 // compared, not a 0-100 score. Alerts without an EPSS score
 // need the KEV path — advisories without a CVE cannot match
@@ -144,7 +163,7 @@ export function exploitedReactionForAlerts (alerts, kevCves = new Set()) {
   // Explicit null/undefined from a half-wired caller must not
   // crash the per-repo catch after the thread was posted.
   const kev = kevCves instanceof Set ? kevCves : new Set()
-  for (const a of alerts || []) {
+  for (const a of runtimeAlerts(alerts)) {
     if (!a) continue
     const advisory = a.security_advisory || {}
     const cve = advisory.cve_id || a.cve_id

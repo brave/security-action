@@ -132,3 +132,36 @@ Feature: Dependabot nudge message reconciliation
     Then no replies are posted to the thread
     And the "boom" reaction is not removed from the parent
     And the "fire" reaction is not removed from the parent
+
+  Scenario: Reactions earned only by dev alerts are cleared
+    Given the reconcile runs on 2026-09-01
+    And the repo "brave/app" has a dev-dependency alert with severity "critical"
+    And the repo "brave/app" has a dev-dependency alert with EPSS 0.9
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When reconciling nudge messages
+    Then no replies are posted to the thread
+    And the "fire" reaction is cleared from the parent
+    And the "boom" reaction is cleared from the parent
+    And the "exclamation" reaction is cleared from the parent
+    And the "bangbang" reaction is cleared from the parent
+
+  Scenario: Reactions justified by runtime alerts survive dev alerts
+    Given the reconcile runs on 2026-09-01
+    And the repo "brave/app" has a critical alert open for 50 days
+    And the repo "brave/app" has a dev-dependency alert with severity "critical"
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When reconciling nudge messages
+    Then no replies are posted to the thread
+    And the "bangbang" reaction is not removed from the parent
+    And the "fire" reaction is not removed from the parent
+    And the "boom" reaction is cleared from the parent
+
+  Scenario: A dev-only alert cannot hold the age tier
+    Given the reconcile runs on 2026-09-01
+    And the repo "brave/app" has 1 open alert
+    And the repo "brave/app" has a dev-dependency alert open for 50 days
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When reconciling nudge messages
+    Then no replies are posted to the thread
+    And the "exclamation" reaction is cleared from the parent
+    And the "bangbang" reaction is cleared from the parent

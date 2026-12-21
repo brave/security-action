@@ -4,7 +4,14 @@
 import { test } from 'node:test'
 import assert from 'assert'
 import fc from 'fast-check'
-import { Severity, ageReactionForAlerts, nudgeSeverityForToday, severityKeysAbove } from './dependabotConstants.js'
+import {
+  Severity,
+  ageReactionForAlerts,
+  criticalReactionForAlerts,
+  exploitedReactionForAlerts,
+  nudgeSeverityForToday,
+  severityKeysAbove
+} from './dependabotConstants.js'
 
 const ORDERED = ['low', 'medium', 'high', 'critical']
 const levelArb = fc.constantFrom(...ORDERED)
@@ -110,6 +117,60 @@ test('property: alerts without created_at never produce a reaction', async () =>
     n => {
       const alerts = Array.from({ length: n }, () => ({}))
       assert.equal(ageReactionForAlerts(alerts, now), null)
+    }
+  ))
+})
+
+// Dev-scope invariance: a development-dependency alert must never
+// change what a repo's runtime alerts earn, no matter its age,
+// severity, EPSS score or KEV membership.
+const alertArb = fc.record({
+  ageDays: fc.option(fc.integer({ min: 0, max: 400 }), { nil: null }),
+  severity: fc.constantFrom('low', 'medium', 'high', 'critical'),
+  cveId: fc.option(
+    fc.constantFrom('CVE-2026-0001', 'CVE-2026-0002'),
+    { nil: null }
+  ),
+  epss: fc.option(
+    fc.double({ min: 0, max: 1, noNaN: true }),
+    { nil: null }
+  )
+}).map(({ ageDays, severity, cveId, epss }) => ({
+  ...(ageDays == null
+    ? {}
+    : { created_at: new Date(now.getTime() - ageDays * DAY_MS).toISOString() }),
+  severity,
+  security_advisory: {
+    severity,
+    ...(cveId == null ? {} : { cve_id: cveId }),
+    ...(epss == null ? {} : { epss: { percentage: epss, percentile: 0 } })
+  }
+}))
+
+const kev = new Set(['CVE-2026-0001'])
+const devVersion = alert => ({ ...alert, dependency: { scope: 'development' } })
+const reactionsFor = alerts => [
+  ageReactionForAlerts(alerts, now),
+  criticalReactionForAlerts(alerts),
+  exploitedReactionForAlerts(alerts, kev)
+]
+
+test('property: dev-scoped alerts never change any reaction', async () => {
+  await fc.assert(fc.asyncProperty(
+    fc.array(alertArb, { maxLength: 5 }),
+    fc.array(alertArb, { maxLength: 5 }),
+    (runtime, dev) => {
+      const mixed = [...runtime, ...dev.map(devVersion)]
+      assert.deepEqual(reactionsFor(mixed), reactionsFor(runtime))
+    }
+  ))
+})
+
+test('property: an all-dev repository earns no reaction at all', async () => {
+  await fc.assert(fc.asyncProperty(
+    fc.array(alertArb, { maxLength: 5 }),
+    dev => {
+      assert.deepEqual(reactionsFor(dev.map(devVersion)), [null, null, null])
     }
   ))
 })

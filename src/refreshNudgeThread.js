@@ -25,7 +25,8 @@ import {
   CRITICAL_REACTION,
   ageReactionForAlerts,
   criticalReactionForAlerts,
-  exploitedReactionForAlerts
+  exploitedReactionForAlerts,
+  runtimeAlerts
 } from './dependabotConstants.js'
 import {
   findRepoParent,
@@ -373,10 +374,11 @@ export default async function refreshNudgeThread ({
     const expectedCritical = criticalReactionForAlerts(alerts)
     const expectedExploited = exploitedReactionForAlerts(alerts, kevCves)
     // An unknown catalog is not an empty one: when the KEV feed
-    // could not be fetched, a boom the alerts could justify must
-    // stay — clearing retries on the next daily run.
+    // could not be fetched, a boom the runtime alerts could
+    // justify must stay — clearing retries on the next daily
+    // run. Dev-only CVEs hold no boom either way.
     const kevUnknown = !(kevCves instanceof Set) &&
-      alerts.some(a => a?.security_advisory?.cve_id || a?.cve_id)
+      runtimeAlerts(alerts).some(a => a?.security_advisory?.cve_id || a?.cve_id)
     const ageRank = name =>
       AGE_REACTIONS.findIndex(tier => tier.name === name) + 1
     const expectedAgeRank = expectedAge ? ageRank(expectedAge) : 0

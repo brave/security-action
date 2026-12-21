@@ -524,6 +524,39 @@ Given('repo {string} has a dev-dependency alert with severity {string}', functio
   ]
 })
 
+Given('repo {string} has a dev-dependency alert with EPSS {float}', function (name, epss) {
+  const key = `${this.org}/${name}`
+  const n = (this.alertsByRepo[key]?.length || 0) + 1
+  this.alertsByRepo[key] = [
+    ...(this.alertsByRepo[key] || []),
+    this.makeDependabotAlert(n, { severity: 'critical', epss, scope: 'development' })
+  ]
+})
+
+Given('repo {string} has a dev-dependency alert with CVE {string}', function (name, cveId) {
+  const key = `${this.org}/${name}`
+  const n = (this.alertsByRepo[key]?.length || 0) + 1
+  this.alertsByRepo[key] = [
+    ...(this.alertsByRepo[key] || []),
+    this.makeDependabotAlert(n, { cveId, scope: 'development' })
+  ]
+})
+
+Given('repo {string} has a dev-dependency alert open for {int} days', function (name, days) {
+  const key = `${this.org}/${name}`
+  const n = (this.alertsByRepo[key]?.length || 0) + 1
+  // One shared clock for the whole scenario, matching the
+  // runtime 'open for N days' step above.
+  this.clockNow = this.clockNow || new Date()
+  const createdAt = new Date(
+    this.clockNow.getTime() - days * 24 * 60 * 60 * 1000
+  ).toISOString()
+  this.alertsByRepo[key] = [
+    ...(this.alertsByRepo[key] || []),
+    this.makeDependabotAlert(n, { createdAt, scope: 'development' })
+  ]
+})
+
 Given('repo {string} has an alert open for {int} days', function (name, days) {
   const key = `${this.org}/${name}`
   const n = (this.alertsByRepo[key]?.length || 0) + 1
