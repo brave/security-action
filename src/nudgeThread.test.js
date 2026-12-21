@@ -7,7 +7,7 @@ import {
   postAlertReply,
   postCcReply,
   postMessageReactions,
-  removeParentReactions,
+  removeMessageReactions,
   resetMissingScopeWarning,
   PARENT_EVENT_TYPE,
   ALERTS_EVENT_TYPE,
@@ -200,7 +200,7 @@ console.log('\nTesting postCcReply...')
 }
 console.log('  postCcReply: posts raw-text cc as the completing thread reply')
 
-// ---- postMessageReactions / removeParentReactions ----
+// ---- postMessageReactions / removeMessageReactions ----
 
 console.log('\nTesting postMessageReactions...')
 
@@ -402,14 +402,14 @@ console.log('  postMessageReactions: ok:false failure logged, not raised')
 }
 console.log('  postMessageReactions: already_reacted counts as success')
 
-// ---- removeParentReactions ----
+// ---- removeMessageReactions ----
 
-console.log('\nTesting removeParentReactions...')
+console.log('\nTesting removeMessageReactions...')
 
 // Test: exact args, removed names returned
 {
   const { web, calls } = reactionMockWeb()
-  const removed = await removeParentReactions(
+  const removed = await removeMessageReactions(
     web, 'C001', '100.0', ['exclamation', 'fire']
   )
   assert.deepEqual(removed, ['exclamation', 'fire'])
@@ -418,21 +418,21 @@ console.log('\nTesting removeParentReactions...')
     { kind: 'remove', channel: 'C001', timestamp: '100.0', name: 'fire' }
   ])
 }
-console.log('  removeParentReactions: removes with exact args')
+console.log('  removeMessageReactions: removes with exact args')
 
 // Test: empty list -> no calls
 {
   const { web, calls } = reactionMockWeb()
-  const removed = await removeParentReactions(web, 'C001', '100.0', [])
+  const removed = await removeMessageReactions(web, 'C001', '100.0', [])
   assert.deepEqual(removed, [])
   assert.equal(calls.length, 0)
 }
-console.log('  removeParentReactions: nothing to remove, no calls')
+console.log('  removeMessageReactions: nothing to remove, no calls')
 
 // Test: no_reaction counts as success (both shapes)
 {
   const { web } = reactionMockWeb({ removeFailFor: 'exclamation', raw: true })
-  const removed = await removeParentReactions(
+  const removed = await removeMessageReactions(
     web, 'C001', '100.0', ['exclamation']
   )
   assert.deepEqual(removed, ['exclamation'],
@@ -447,22 +447,22 @@ console.log('  removeParentReactions: nothing to remove, no calls')
       }
     }
   }
-  const again = await removeParentReactions(
+  const again = await removeMessageReactions(
     throwingWeb, 'C001', '100.0', ['exclamation']
   )
   assert.deepEqual(again, ['exclamation'])
 }
-console.log('  removeParentReactions: no_reaction counts as success')
+console.log('  removeMessageReactions: no_reaction counts as success')
 
 // Test: other failures are logged, not raised
 {
   const { web, calls } = reactionMockWeb({ removeFailFor: 'fire' })
-  const removed = await removeParentReactions(
+  const removed = await removeMessageReactions(
     web, 'C001', '100.0', ['exclamation', 'fire']
   )
   assert.deepEqual(removed, ['exclamation'])
   assert.equal(calls.length, 2, 'the failed removal was attempted')
 }
-console.log('  removeParentReactions: failure logged, not raised')
+console.log('  removeMessageReactions: failure logged, not raised')
 
 console.log('\n✅ All nudgeThread tests passed!')

@@ -60,6 +60,7 @@ async function buildThreadFixture (world, { threadAlerts, chunks, withCc, weekId
     ? threadAlerts.map(a => a.dependency.package.name)
     : rendered.map(chunk => chunk.match(/`([^`]+)`/)?.[1])
   const replyReactionNames = world.replyReactionNames || []
+  const replyReactionsByPkg = world.replyReactionsByPkg || {}
 
   const replies = [parent]
   let ts = parentTs
@@ -99,8 +100,9 @@ async function buildThreadFixture (world, { threadAlerts, chunks, withCc, weekId
   // actually there (reactions.get prefilter). Alert replies
   // carry the reactions the seeding step asks for.
   const reactionsByTs = { [parentTs]: world.threadReactions || [] }
-  for (const replyTsValue of Object.values(replyTsByPkg)) {
-    reactionsByTs[replyTsValue] = replyReactionNames
+  for (const [pkgOfReply, replyTsValue] of Object.entries(replyTsByPkg)) {
+    reactionsByTs[replyTsValue] =
+      replyReactionsByPkg[pkgOfReply] || replyReactionNames
   }
   world.slackWeb = world.makeMockSlackWeb({
     messages: [parent],
@@ -195,6 +197,13 @@ Given('each alert reply carries the {string} reaction', function (name) {
   // Consumed by the thread fixture Givens: every alert reply is
   // seeded with this reaction before the reconcile runs.
   this.replyReactionNames = [name]
+})
+
+Given('the reply for {string} carries the {string} reaction', function (pkg, name) {
+  // Consumed by the thread fixture Givens: only this package's
+  // reply is seeded with the reaction.
+  this.replyReactionsByPkg = this.replyReactionsByPkg || {}
+  this.replyReactionsByPkg[pkg] = [name]
 })
 
 Given('the repo {string} has an additional critical alert open for {int} days', function (repo, days) {

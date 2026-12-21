@@ -442,7 +442,7 @@ async function postThreadFor (world, name, mockOpts = {}) {
   // Distinct reply ts values: per-reply reaction assertions tell
   // the parent post from the alert replies.
   world.slackWeb = world.makeMockSlackWeb({
-    postMessageTs: [MOCK_PARENT_TS, '1234.5679', '1234.5680'],
+    postMessageTs: [MOCK_PARENT_TS, '1234.5679', '1234.5680', '1234.5681', '1234.5682'],
     ...mockOpts
   })
   await world.attempt(() => withCappedTimers(() => postNudgeThreads({

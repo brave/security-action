@@ -4,7 +4,8 @@
 import { strict as assert } from 'assert'
 import postNudgeThreads from './postNudgeThreads.js'
 import { PARENT_EVENT_TYPE, resetMissingScopeWarning } from './nudgeThread.js'
-import { buildRepoMessage } from './dependabotNudge.js'
+import { buildRepoMessage, groupAlerts } from './dependabotNudge.js'
+import { chunkNudgeMessage } from './slackUtils.js'
 
 // Cap pace() sleeps for the whole suite: reaction writes pace
 // 1.2s each, which turns reaction tests into real-time waits.
@@ -614,5 +615,18 @@ console.log('  postNudgeThreads: KEV set drives the boom reaction')
   )
 }
 console.log('  postNudgeThreads: per-reply reactions use the reply group')
+
+// Test: the chunk↔group pairing is structural — one package
+// group per chunk, same order, so reply i renders groups[i]
+{
+  const sample = [alerts[0], { ...alerts[1], severity: 'critical' }, alerts[2]]
+  const { message: m } = buildRepoMessage({ alerts: sample })
+  assert.equal(
+    chunkNudgeMessage(m).length,
+    groupAlerts(sample).length,
+    'one chunk per package group'
+  )
+}
+console.log('  postNudgeThreads: chunks pair one-to-one with groups')
 
 console.log('\n✅ All postNudgeThreads tests passed!')

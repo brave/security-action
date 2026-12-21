@@ -145,9 +145,14 @@ export default async function postNudgeThreads ({
       // One reply per alert; none of them mention anyone, so
       // the thread stays at a single notification. Each reply
       // is associative: it renders one package group and
-      // carries that group's own reactions.
+      // carries that group's own reactions. The pairing is
+      // structural (both are derived from the same alerts in
+      // the same order), but a drift would put emoji on the
+      // wrong vulnerability — so reaction writes only happen
+      // while the counts agree.
       const groups = groupAlerts(alerts)
       const chunks = chunkNudgeMessage(message)
+      const aligned = chunks.length === groups.length
       for (let i = 0; i < chunks.length; i++) {
         const reply = await postAlertReply(
           web, channelId, parentTs, chunks[i], repo
@@ -158,7 +163,7 @@ export default async function postNudgeThreads ({
         // never blocks the cc reply or the next repo. The
         // per-add afterEach pace already separates the last
         // reaction write from the next repo's first write.
-        if (reply?.ts && groups[i]) {
+        if (reply?.ts && aligned && groups[i]) {
           await postMessageReactions(
             web, channelId, reply.ts, groups[i],
             { now: now || undefined, debug, kevCves: nudgeKev, afterEach: () => pace() }

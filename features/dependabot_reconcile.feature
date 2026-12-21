@@ -133,6 +133,24 @@ Feature: Dependabot nudge message reconciliation
     And the "boom" reaction is not removed from the parent
     And the "fire" reaction is not removed from the parent
 
+  Scenario: A rewritten reply upgrades its age tier in notify mode
+    Given the reconcile runs on 2026-09-01
+    And the reply for "pkg-1" carries the "exclamation" reaction
+    And the repo "brave/app" has a critical alert open for 50 days
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When refreshing the nudge thread in notify mode
+    Then the "exclamation" reaction is cleared from the reply for "pkg-1"
+    And the reply for "pkg-1" is reacted with "bangbang"
+
+  Scenario: Silent reconciliation keeps a reply's lower age tier
+    Given the reconcile runs on 2026-09-01
+    And the reply for "pkg-1" carries the "exclamation" reaction
+    And the repo "brave/app" has a critical alert open for 50 days
+    And a completed nudge thread for "brave/app" built from 5 alerts
+    When reconciling nudge messages
+    Then no replies are posted to the thread
+    And the "exclamation" reaction is not removed from the reply for "pkg-1"
+
   Scenario: Reply reactions the alerts no longer justify are cleared
     Given the reconcile runs on 2026-09-01
     And each alert reply carries the "fire" reaction

@@ -77,6 +77,10 @@ Returns an array of `{ repo, message, cc, total, critical, alerts, kevCves }` ob
   tier stays until the weekly post upgrades it; clearing
   defers while the thread itself failed to refresh; in notify
   mode a rewritten or appended reply also gains the reactions
-  its group earns). Needs the
+  its group earns, and a reply whose age tier moved up is
+  upgraded in place — the superseded lower tier is removed
+  while the higher one is added, so a reply never stacks
+  tiers). Writes are minimal: a reply that already carries
+  everything its group earns is left untouched. Needs the
   `reactions:write` Slack scope, and a failed write is logged
   and skipped without breaking the thread.

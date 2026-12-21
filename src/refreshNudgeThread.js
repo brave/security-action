@@ -35,7 +35,7 @@ import {
   postAlertReply,
   postCcReply,
   postMessageReactions,
-  removeParentReactions
+  removeMessageReactions
 } from './nudgeThread.js'
 import {
   chunkNudgeMessage,
@@ -130,11 +130,16 @@ async function deleteThread ({
 // Removals mirror the parent's downgrade-only rule (a lower
 // age tier stays until the weekly post re-sets it; an unknown
 // KEV catalog keeps a boom the alerts could justify), while a
-// notify-mode refresh also adds the reactions the group
-// earns — already_reacted counts as success. Silent runs
-// never add: replies that grew wait for the weekly nudge.
-// Best-effort like every reaction write: a failed read
-// defers the sync to the next daily run.
+// notify-mode refresh also adds the reactions the group earns.
+// Notify mode is an upgrade moment: a lower age tier goes when
+// the group now earns a higher one, so the reply ends on
+// exactly the expected tier instead of stacking both. Writes
+// are minimal: only names missing from the reply are added,
+// and a reply that already carries everything expected is
+// left untouched. Silent runs never add: replies that grew
+// wait for the weekly nudge.
+// Best-effort like every reaction write: a failed read defers
+// the sync (no removals AND no adds) to the next daily run.
 async function syncReplyReactions ({
   web, channelId, ts, group, silent, now, kevCves, debug
 }) {
@@ -149,9 +154,6 @@ async function syncReplyReactions ({
   // stay — clearing retries on the next daily run.
   const kevUnknown = !(kevCves instanceof Set) &&
     group.some(a => a?.security_advisory?.cve_id || a?.cve_id)
-  const justified = name =>
-    expected.includes(name) ||
-    (name === BOOM_REACTION && kevUnknown)
 
   let present = []
   try {
@@ -160,10 +162,16 @@ async function syncReplyReactions ({
     })
     // Mocks and raw clients may answer ok:false without
     // throwing: a failed read must not look like "no
-    // reactions" and strip every reply reaction.
-    present = res?.ok === false
-      ? []
-      : (res?.message?.reactions || []).map(r => r.name)
+    // reactions" and strip every reply reaction. Defer the
+    // whole sync — removing AND adding on a failed read
+    // would act on a guess.
+    if (res?.ok === false) {
+      console.error(
+        `refresh: failed to read reactions on ts=${ts}: ${res.error}`
+      )
+      return
+    }
+    present = (res?.message?.reactions || []).map(r => r.name)
   } catch (err) {
     console.error(
       `refresh: failed to read reactions on ts=${ts}: ` +
@@ -172,20 +180,45 @@ async function syncReplyReactions ({
     return
   }
 
+  const ageRank = name =>
+    AGE_REACTIONS.findIndex(tier => tier.name === name) + 1
+  const expectedAge = expected.find(name => ageRank(name) > 0) || null
+  const expectedAgeRank = expectedAge ? ageRank(expectedAge) : 0
   const candidates = [
     ...AGE_REACTIONS.map(tier => tier.name),
     CRITICAL_REACTION,
     BOOM_REACTION
   ]
-  const stale = candidates.filter(name =>
-    present.includes(name) && !justified(name))
+  const stale = candidates.filter(name => {
+    if (!present.includes(name)) return false
+    const rank = ageRank(name)
+    if (rank > 0) {
+      // Both modes drop a tier the remaining alerts outgrew
+      // (the rank sits above the one the alerts still earn).
+      // Only notify mode drops a lower tier — it adds the
+      // higher one right after, so the tier never disappears;
+      // silent mode keeps the lower tier (downgrade-only)
+      // until the weekly post re-sets the full tier.
+      return silent ? rank > expectedAgeRank : rank !== expectedAgeRank
+    }
+    return name === BOOM_REACTION
+      ? !kevUnknown && !expected.includes(name)
+      : !expected.includes(name)
+  })
   if (stale.length > 0) {
-    await removeParentReactions(web, channelId, ts, stale, { debug, pace: true })
+    await removeMessageReactions(web, channelId, ts, stale, { debug, pace: true })
   }
-  if (!silent) {
+  const missing = expected.filter(name => !present.includes(name))
+  if (!silent && missing.length > 0) {
     await postMessageReactions(
       web, channelId, ts, group,
-      { now: now || undefined, debug, kevCves: kev, afterEach: () => pace() }
+      {
+        now: now || undefined,
+        debug,
+        kevCves: kev,
+        afterEach: () => pace(),
+        names: missing
+      }
     )
   }
 }
@@ -262,7 +295,12 @@ export default async function refreshNudgeThread ({
   let chunks = chunkNudgeMessage(message)
   // One chunk per package group: the reply at index i renders
   // groups[i], so the reply's reactions come from that group.
+  // The pairing is structural (both are derived from the same
+  // alerts in the same order), but a drift would put emoji on
+  // the wrong vulnerability — so reaction writes only happen
+  // while the counts agree.
   const groups = groupAlerts(alerts)
+  const aligned = chunks.length === groups.length
 
   // No alerts left: tear the thread down, or zero the parent
   // when its discussion has to stay.
@@ -341,16 +379,18 @@ export default async function refreshNudgeThread ({
         await pace()
       }
 
-      await syncReplyReactions({
-        web,
-        channelId,
-        ts: details[i].ts,
-        group: groups[i] || [],
-        silent,
-        now,
-        kevCves,
-        debug
-      })
+      if (aligned) {
+        await syncReplyReactions({
+          web,
+          channelId,
+          ts: details[i].ts,
+          group: groups[i] || [],
+          silent,
+          now,
+          kevCves,
+          debug
+        })
+      }
     } catch (err) {
       ok = false
       console.error(
@@ -374,7 +414,7 @@ export default async function refreshNudgeThread ({
       )
       touched++
       await pace()
-      if (reply?.ts && groups[i]) {
+      if (reply?.ts && aligned && groups[i]) {
         await postMessageReactions(
           web, channelId, reply.ts, groups[i],
           {
@@ -518,7 +558,7 @@ export default async function refreshNudgeThread ({
     }
     const targets = stale.filter(name => present.includes(name))
     if (targets.length > 0) {
-      await removeParentReactions(
+      await removeMessageReactions(
         web, channelId, parent.ts, targets, { debug, pace: true }
       )
     }
