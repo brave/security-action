@@ -122,14 +122,14 @@ export function resetMissingScopeWarning () {
   missingScopeWarned = false
 }
 
-// Shared body of the parent-reaction write loops. Best-effort:
+// Shared body of the message-reaction write loops. Best-effort:
 // the tolerated Slack code (already_reacted when adding,
 // no_reaction when removing) counts as success because the
 // reaction is already in the desired state; any other failure
 // (missing reactions:write scope, rate limit, deleted message)
 // is logged and swallowed so the caller's thread still
 // completes. @returns the reaction names that ended up applied.
-async function writeParentReactions ({
+async function writeMessageReactions ({
   write,
   names,
   toleratedCode,
@@ -177,69 +177,76 @@ async function writeParentReactions ({
   return settled
 }
 
-// Set the alert-age, critical and exploited reactions on a freshly posted
-// nudge parent: exclamation past 3 weeks, bangbang past 6, fire
-// for any open critical alert, boom for a known-exploited one
-// (CVE in the KEV catalog or EPSS at or above the threshold).
-// All three kinds are independent, so a parent can carry up to
-// three reactions. Best-effort: a failed write (missing
-// reactions:write scope, rate limit, deleted message) is
+// Set the alert-age, critical and exploited reactions on a freshly
+// posted nudge message — the thread parent or one alert reply —
+// computed from that message's alerts: exclamation past 3 weeks,
+// bangbang past 6, fire for any open critical alert, boom for a
+// known-exploited one (CVE in the KEV catalog or EPSS at or above
+// the threshold). All three kinds are independent, so a message
+// can carry up to three reactions. Best-effort: a failed write
+// (missing reactions:write scope, rate limit, deleted message) is
 // logged and swallowed so the thread still completes;
-// already_reacted counts as success. Called once per new
-// parent, after the thread is otherwise complete — the normal
-// refresh path leaves the posted reactions alone; only the
-// silent reconcile run may clear ones the remaining alerts no
-// longer justify.
+// already_reacted counts as success. Called once per new message,
+// after the thread is otherwise complete — the normal refresh
+// path leaves the posted reactions alone unless a reaction is
+// missing; only the silent reconcile run may clear ones the
+// remaining alerts no longer justify.
+// `names` overrides the computed list: the reply-sync path passes
+// only the names actually missing, so a refresh can re-check a
+// reply without re-writing what is already on it.
 // @returns {Promise<string[]>} the reaction names applied,
 //   possibly empty when no tier applies or the writes failed.
-export async function postParentReactions (
-  web, channelId, parentTs, alerts,
-  { now = undefined, debug = false, kevCves = new Set(), afterEach = null } = {}
+export async function postMessageReactions (
+  web, channelId, messageTs, alerts,
+  {
+    now = undefined, debug = false, kevCves = new Set(),
+    afterEach = null, names: forcedNames = null
+  } = {}
 ) {
-  const names = [
+  const names = forcedNames || [
     ageReactionForAlerts(alerts, now),
     criticalReactionForAlerts(alerts),
     exploitedReactionForAlerts(alerts, kevCves)
   ].filter(Boolean)
-  return writeParentReactions({
+  return writeMessageReactions({
     write: name => web.reactions.add({
-      channel: channelId, timestamp: parentTs, name
+      channel: channelId, timestamp: messageTs, name
     }),
     names,
     afterEach,
     toleratedCode: 'already_reacted',
     debug,
     describe: {
-      ok: name => `reacted ${name} to parent ts=${parentTs}`,
-      fail: name => `failed to react ${name} to parent ts=${parentTs}`
+      ok: name => `reacted ${name} to message ts=${messageTs}`,
+      fail: name => `failed to react ${name} to message ts=${messageTs}`
     }
   })
 }
 
-// Remove reactions from a nudge parent. Best-effort inverse of
-// postParentReactions, used by the silent reconcile path to
-// clear reactions that no longer match the remaining alerts:
+// Remove reactions from a nudge message. Best-effort inverse of
+// postMessageReactions, used by the reconcile paths to clear
+// reactions that no longer match the remaining alerts:
 // no_reaction (Slack) counts as success, other failures are
 // logged and swallowed. `pace: true` sleeps after every
 // settled removal (not only successes) — writes are
 // rate-limited, and the reconcile path removes several names
 // at once.
 // @returns {Promise<string[]>} the reaction names removed.
-export async function removeParentReactions (
-  web, channelId, parentTs, names,
+export async function removeMessageReactions (
+  web, channelId, messageTs, names,
   { debug = false, pace: shouldPace = false } = {}
 ) {
-  return writeParentReactions({
+  return writeMessageReactions({
     write: name => web.reactions.remove({
-      channel: channelId, timestamp: parentTs, name
+      channel: channelId, timestamp: messageTs, name
     }),
     names: names || [],
     toleratedCode: 'no_reaction',
     debug,
     afterEach: shouldPace ? () => pace() : null,
     describe: {
-      ok: name => `removed ${name} from parent ts=${parentTs}`,
-      fail: name => `failed to remove ${name} from parent ts=${parentTs}`
+      ok: name => `removed ${name} from message ts=${messageTs}`,
+      fail: name => `failed to remove ${name} from message ts=${messageTs}`
     }
   })
 }

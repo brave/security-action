@@ -59,15 +59,28 @@ Returns an array of `{ repo, message, cc, total, critical, alerts, kevCves }` ob
 - DoS-related advisories are skipped by default (configurable via `--skipHotwords`)
 - Each alert is assigned to its repo's maintainers via the GitHub API
 - When posting nudge threads, the parent post gets reactions:
-  :exclamation: once the repo's oldest open alert is
+  :exclamation: once the repo's oldest open runtime alert is
   older than 3 weeks, :bangbang: past 6 weeks, :fire: when any
-  open alert is critical, and :boom: when an alert is known
+  open runtime alert is critical, and :boom: when a runtime
+  alert is known
   exploited (CISA KEV catalog) or has EPSS >= 0.5 — age,
   critical and exploited are independent, so a parent can carry
-  up to three reactions. Reactions are set at posting time; the
-  daily reconcile clears ones the remaining alerts no longer
-  justify (it never adds or upgrades; a lower age tier stays
-  until the weekly post upgrades it; clearing defers while the
-  thread itself failed to refresh). Needs the
+  up to three reactions. Development-dependency alerts (the
+  ones whose reply line carries the `(dev)` marker) never earn
+  a reaction: dev dependencies do not ship, so they do not
+  page anyone. The reactions are associative: each alert reply
+  carries the same treatment computed from the package group
+  it renders (one reply = one group), so an emoji sits on the
+  vulnerability it describes. Reactions are set at posting
+  time; the daily reconcile clears ones the remaining alerts
+  no longer justify (it never adds or upgrades; a lower age
+  tier stays until the weekly post upgrades it; clearing
+  defers while the thread itself failed to refresh; in notify
+  mode a rewritten or appended reply also gains the reactions
+  its group earns, and a reply whose age tier moved up is
+  upgraded in place — the superseded lower tier is removed
+  while the higher one is added, so a reply never stacks
+  tiers). Writes are minimal: a reply that already carries
+  everything its group earns is left untouched. Needs the
   `reactions:write` Slack scope, and a failed write is logged
   and skipped without breaking the thread.

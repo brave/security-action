@@ -3,7 +3,14 @@ import assert from 'assert'
 import isoWeekId from '../../src/isoWeekId.js'
 
 Given('the date {iso-date}', function (date) {
-  this.date = date
+  // The shared iso-date type parses local midnight (nudge
+  // modules work in local time), but isoWeekId reads UTC
+  // getters. Re-anchor the calendar day at UTC midnight so the
+  // scenario means the date it says, whatever timezone runs it
+  // (a CET "2019-12-30" is 2019-12-29T23:00Z otherwise).
+  this.date = new Date(Date.UTC(
+    date.getFullYear(), date.getMonth(), date.getDate()
+  ))
 })
 
 When('the ISO week id is computed', function () {

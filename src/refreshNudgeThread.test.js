@@ -71,17 +71,29 @@ function threadReplies () {
   ]
 }
 
-function buildMockWeb (replies = threadReplies()) {
+function buildMockWeb (replies = threadReplies(), { failGet = false } = {}) {
   const calls = { updated: [], deleted: [], posted: [], reacted: [], removed: [] }
+  let postSeq = 0
   const web = {
     chat: {
       update: async (p) => { calls.updated.push(p); return { ok: true } },
       delete: async (p) => { calls.deleted.push(p.ts); return { ok: true } },
-      postMessage: async (p) => { calls.posted.push(p); return { ok: true, ts: '999.0' } }
+      postMessage: async (p) => {
+        calls.posted.push(p)
+        // Each appended reply gets its own ts so per-reply
+        // reaction assertions can tell the replies apart.
+        return { ok: true, ts: `999.${++postSeq}` }
+      }
     },
     reactions: {
       get: async (p) => {
-        const names = parentMsg.reactions || []
+        // A failed read must defer the whole sync, not look
+        // like "no reactions".
+        if (failGet) return { ok: false, error: 'ratelimited' }
+        // reactions.get reads the message at p.timestamp: the
+        // fixture messages carry their own reaction lists.
+        const msg = replies.find(m => m.ts === p.timestamp)
+        const names = msg?.reactions || []
         return { ok: true, message: { reactions: names } }
       },
       add: async (p) => { calls.reacted.push(p); return { ok: true } },
@@ -892,5 +904,186 @@ console.log('  refreshNudgeThread: silent boom follows EPSS')
     'an unknown KEV catalog must not clear boom')
 }
 console.log('  refreshNudgeThread: unknown KEV catalog keeps boom')
+
+// ---- per-reply reaction sync ----
+
+console.log('\nTesting per-reply reaction sync...')
+
+const devAgedAlert = (days, severity = 'critical') => ({
+  severity,
+  created_at: new Date(CLEAR_NOW.getTime() - days * CLEAR_DAY_MS).toISOString(),
+  dependency: { package: { name: `pkg-dev-${days}` }, scope: 'development' },
+  security_advisory: { severity }
+})
+
+// Replies carrying their own reaction lists, mirroring what the
+// posting path set on them.
+const repliesWithReactions = names => {
+  const replies = threadReplies()
+  replies[1].reactions = names.map(name => ({ name, count: 1 }))
+  replies[2].reactions = names.map(name => ({ name, count: 1 }))
+  return replies
+}
+
+// Test: silent mode clears a reply reaction its alerts no
+// longer justify (dev-only alerts earn nothing)
+{
+  const { web, calls } = buildMockWeb(repliesWithReactions(['fire']))
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [devAgedAlert(50), devAgedAlert(5)],
+    silent: true,
+    now: CLEAR_NOW,
+    kevCves: new Set()
+  })
+  const replyRemovals = calls.removed.filter(r => r.timestamp === '101.0')
+  assert.deepEqual(replyRemovals.map(r => r.name), ['fire'],
+    'a dev-only group must not keep fire on its reply')
+  assert.equal(calls.reacted.length, 0,
+    'silent mode never adds reactions')
+}
+console.log('  refreshNudgeThread: silent clears dev-earned reply reactions')
+
+// Test: silent mode keeps a reply reaction its runtime alerts
+// still justify
+{
+  const { web, calls } = buildMockWeb(repliesWithReactions(['fire']))
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [agedAlert(50, 'critical'), devAgedAlert(5)],
+    silent: true,
+    now: CLEAR_NOW,
+    kevCves: new Set()
+  })
+  assert.ok(!calls.removed.some(r => r.timestamp === '101.0' && r.name === 'fire'),
+    'the runtime critical reply keeps its fire')
+}
+console.log('  refreshNudgeThread: justified reply reactions survive')
+
+// Test: notify mode adds the missing reactions to a rewritten
+// reply
+{
+  const { web, calls } = buildMockWeb()
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [agedAlert(50, 'critical')],
+    now: CLEAR_NOW,
+    kevCves: new Set()
+  })
+  const replyAdds = calls.reacted.filter(r => r.timestamp === '101.0')
+  assert.deepEqual(replyAdds.map(r => r.name).sort(), ['bangbang', 'fire'],
+    'the rewritten reply earns its own reactions in notify mode')
+}
+console.log('  refreshNudgeThread: notify sync adds reply reactions')
+
+// Test: appended replies carry their group's reactions
+{
+  const { web, calls } = buildMockWeb([parentMsg])
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [agedAlert(50, 'critical'), agedAlert(5, 'high')],
+    now: CLEAR_NOW,
+    kevCves: new Set()
+  })
+  const appended = calls.reacted.filter(r => r.timestamp.startsWith('999.'))
+  assert.deepEqual(appended.map(r => `${r.timestamp}:${r.name}`),
+    ['999.1:bangbang', '999.1:fire'],
+    'the appended reply reacts from its own group; the fresh high alert earns nothing')
+}
+console.log('  refreshNudgeThread: appended replies react')
+
+// Test: notify mode upgrades a reply's age tier — the lower
+// tier goes when the group now earns a higher one, so the
+// reply ends on exactly the expected tier
+{
+  const { web, calls } = buildMockWeb(repliesWithReactions(['exclamation']))
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [agedAlert(50, 'critical')],
+    now: CLEAR_NOW,
+    kevCves: new Set()
+  })
+  assert.ok(calls.removed.some(r => r.timestamp === '101.0' && r.name === 'exclamation'),
+    'notify mode removes the superseded lower tier')
+  const adds = calls.reacted.filter(r => r.timestamp === '101.0')
+    .map(r => r.name)
+  assert.deepEqual(adds.sort(), ['bangbang', 'fire'],
+    'notify mode adds the tier the group now earns')
+}
+
+// Test: a reply that already carries everything expected is
+// left untouched — no redundant add, no removal
+{
+  const { web, calls } = buildMockWeb(repliesWithReactions(['bangbang', 'fire']))
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [agedAlert(50, 'critical')],
+    now: CLEAR_NOW,
+    kevCves: new Set()
+  })
+  assert.equal(calls.reacted.filter(r => r.timestamp === '101.0').length, 0,
+    'no redundant adds on an already-correct reply')
+  assert.equal(calls.removed.filter(r => r.timestamp === '101.0').length, 0,
+    'nothing to remove on an already-correct reply')
+}
+
+// Test: silent mode keeps a reply's lower age tier (the
+// downgrade-only rule — the weekly post re-sets the tier)
+{
+  const { web, calls } = buildMockWeb(repliesWithReactions(['exclamation']))
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [agedAlert(50, 'critical')],
+    silent: true,
+    now: CLEAR_NOW,
+    kevCves: new Set()
+  })
+  assert.ok(!calls.removed.some(r => r.timestamp === '101.0'),
+    'silent mode keeps the lower tier until the weekly upgrade')
+  assert.equal(calls.reacted.length, 0,
+    'silent mode never adds the higher tier')
+}
+
+// Test: a failed reactions.get defers the whole sync — no
+// removals and no adds
+{
+  const { web, calls } = buildMockWeb(repliesWithReactions(['fire']), { failGet: true })
+  await refreshNudgeThread({
+    web,
+    channelId: 'C001',
+    messages: [parentMsg],
+    repoFullName: 'brave/foo',
+    alerts: [devAgedAlert(50)],
+    silent: true,
+    now: CLEAR_NOW,
+    kevCves: new Set()
+  })
+  assert.equal(calls.removed.length, 0,
+    'a failed read removes nothing')
+  assert.equal(calls.reacted.length, 0,
+    'a failed read adds nothing')
+}
+console.log('  refreshNudgeThread: reply sync writes are minimal and deferred')
 
 console.log('\n✅ All refreshNudgeThread tests passed!')

@@ -394,3 +394,75 @@ Feature: Dependabot nudge
     Then the parent is reacted with "boom"
     And the parent is reacted with "fire"
     And the parent is reacted with "bangbang"
+
+  Scenario: A dev-only critical alert reacts with nothing
+    Given the repository "brave/foo"
+    And repo "foo" has a dev-dependency alert with severity "critical"
+    When posting the nudge thread for "foo"
+    Then the parent carries no alert-age reaction
+
+  Scenario: An old dev-dependency alert earns no age reaction
+    Given the repository "brave/foo"
+    And repo "foo" has a dev-dependency alert open for 50 days
+    When posting the nudge thread for "foo"
+    Then the parent carries no alert-age reaction
+
+  Scenario: A dev-dependency alert with a high EPSS score reacts with nothing
+    Given the repository "brave/foo"
+    And repo "foo" has a dev-dependency alert with EPSS 0.62
+    When posting the nudge thread for "foo"
+    Then the parent carries no alert-age reaction
+
+  Scenario: A KEV-listed dev-dependency alert reacts with nothing
+    Given the repository "brave/foo"
+    And the KEV catalog contains "CVE-2026-0001"
+    And repo "foo" has a dev-dependency alert with CVE "CVE-2026-0001"
+    When posting the nudge thread for "foo"
+    Then the parent carries no alert-age reaction
+
+  Scenario: A dev-only thread earns no reaction at all
+    Given the repository "brave/foo"
+    And the KEV catalog contains "CVE-2026-0001"
+    And repo "foo" has a dev-dependency alert with severity "critical"
+    And repo "foo" has a dev-dependency alert open for 50 days
+    And repo "foo" has a dev-dependency alert with EPSS 0.62
+    When posting the nudge thread for "foo"
+    Then the parent carries no alert-age reaction
+
+  Scenario: A runtime alert reacts with fire even when dev alerts exist
+    Given the repository "brave/foo"
+    And repo "foo" has an alert with severity "critical"
+    And repo "foo" has a dev-dependency alert with severity "critical"
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "fire"
+
+  Scenario: Dev-dependency alerts never decide the age tier
+    Given the repository "brave/foo"
+    And repo "foo" has a dev-dependency alert open for 50 days
+    And repo "foo" has an alert open for 5 days
+    When posting the nudge thread for "foo"
+    Then the parent carries no alert-age reaction
+
+  Scenario: Runtime alerts earn their reactions regardless of dev alerts
+    Given the repository "brave/foo"
+    And repo "foo" has an alert open for 50 days
+    And repo "foo" has a dev-dependency alert with severity "critical"
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "bangbang"
+
+  Scenario: Each alert reply carries the reactions its own alert earns
+    Given the repository "brave/foo"
+    And repo "foo" has an alert open for 50 days
+    And repo "foo" has an alert with severity "critical"
+    When posting the nudge thread for "foo"
+    Then the reply for "pkg-1" is reacted with "bangbang"
+    And the reply for "pkg-2" is reacted with "fire"
+
+  Scenario: A dev-only reply carries no reaction beside a runtime one
+    Given the repository "brave/foo"
+    And repo "foo" has an alert with severity "critical"
+    And repo "foo" has a dev-dependency alert with severity "critical"
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "fire"
+    And the reply for "pkg-1" is reacted with "fire"
+    And the reply for "pkg-2" carries no reaction

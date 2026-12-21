@@ -8,7 +8,9 @@ import {
   ageReactionForAlerts,
   criticalReactionForAlerts,
   exploitedReactionForAlerts,
+  isDevScopedAlert,
   nudgeSeverityForToday,
+  runtimeAlerts,
   severityKeysAbove
 } from './dependabotConstants.js'
 
@@ -256,7 +258,7 @@ console.log('  exploitedReactionForAlerts: EPSS threshold is inclusive')
 }
 console.log('  exploitedReactionForAlerts: no KEV hit and low EPSS means no reaction')
 
-// Test: the first exploited alert wins, garbage is skipped
+// Test: garbage alerts are skipped
 {
   const kev = new Set(['CVE-2026-0002'])
   const alerts = [
@@ -267,5 +269,103 @@ console.log('  exploitedReactionForAlerts: no KEV hit and low EPSS means no reac
   assert.equal(exploitedReactionForAlerts(alerts, kev), 'boom')
 }
 console.log('  exploitedReactionForAlerts: garbage alerts are skipped')
+
+// ---- isDevScopedAlert / runtimeAlerts ----
+
+console.log('\nTesting dev-scope filtering...')
+
+const devScopedAlert = (extra = {}) => ({
+  dependency: { scope: 'development' },
+  ...extra
+})
+
+// Test: only an explicit development scope is dev
+{
+  const isDev = [
+    devScopedAlert(),
+    { dependency: { scope: 'development', manifest_path: 'package.json' } }
+  ]
+  const isRuntime = [
+    { dependency: { scope: 'runtime' } },
+    { dependency: {} },
+    { number: 1 },
+    null
+  ]
+  for (const a of isDev) {
+    assert.equal(isDevScopedAlert(a), true, JSON.stringify(a))
+  }
+  for (const a of isRuntime) {
+    assert.equal(isDevScopedAlert(a), false, JSON.stringify(a))
+  }
+}
+console.log('  isDevScopedAlert: explicit development scope only')
+
+// Test: runtimeAlerts drops dev alerts and unusable entries
+{
+  const runtime = { dependency: { scope: 'runtime' } }
+  const unknown = { number: 2 }
+  assert.deepEqual(
+    runtimeAlerts([devScopedAlert(), runtime, unknown, null]),
+    [runtime, unknown]
+  )
+  assert.deepEqual(runtimeAlerts(null), [])
+  assert.deepEqual(runtimeAlerts(undefined), [])
+}
+console.log('  runtimeAlerts: dev and unusable entries dropped, missing scope counts as runtime')
+
+// Test: dev alerts earn no age reaction
+{
+  const devOld = devScopedAlert({
+    created_at: new Date(NOW.getTime() - 50 * DAY_MS).toISOString()
+  })
+  assert.equal(ageReactionForAlerts([devOld], NOW), null)
+  // The oldest runtime alert decides, even behind a newer dev one.
+  const runtimeFresh = alertOpenedDaysAgo(5)
+  assert.equal(ageReactionForAlerts([devOld, runtimeFresh], NOW), null)
+  assert.equal(ageReactionForAlerts([runtimeFresh, devOld], NOW), null)
+  // A runtime alert still reacts regardless of dev alerts.
+  const runtimeOld = alertOpenedDaysAgo(50)
+  assert.equal(ageReactionForAlerts([runtimeOld, devOld], NOW), 'bangbang')
+}
+console.log('  ageReactionForAlerts: dev alerts ignored, runtime alerts decide')
+
+// Test: dev alerts earn no fire reaction
+{
+  const devCritical = devScopedAlert({
+    severity: 'critical',
+    security_advisory: { severity: 'critical' }
+  })
+  assert.equal(criticalReactionForAlerts([devCritical]), null)
+  assert.equal(criticalReactionForAlerts([devCritical, criticalAlert('high')]), null)
+  // A runtime critical reacts regardless of dev alerts.
+  assert.equal(criticalReactionForAlerts([devCritical, criticalAlert()]), 'fire')
+}
+console.log('  criticalReactionForAlerts: dev alerts ignored, runtime alerts decide')
+
+// Test: dev alerts earn no boom reaction
+{
+  const kev = new Set(['CVE-2026-0001'])
+  const devExploited = devScopedAlert({
+    security_advisory: {
+      cve_id: 'CVE-2026-0001',
+      epss: { percentage: 0.9, percentile: 0 }
+    }
+  })
+  const cases = [
+    [devExploited],
+    // A runtime alert without a boom signal must not flip the
+    // result: its CVE is not in the KEV catalog and EPSS is low.
+    [devExploited, exploitableAlert({ cveId: 'CVE-2026-0002', epss: 0.1 })]
+  ]
+  for (const alerts of cases) {
+    assert.equal(exploitedReactionForAlerts(alerts, kev), null)
+  }
+  // A runtime exploited alert reacts regardless of dev alerts.
+  assert.equal(
+    exploitedReactionForAlerts([devExploited, exploitableAlert({ epss: 0.9 })], kev),
+    'boom'
+  )
+}
+console.log('  exploitedReactionForAlerts: dev alerts ignored, runtime alerts decide')
 
 console.log('\n✅ All dependabotConstants tests passed!')

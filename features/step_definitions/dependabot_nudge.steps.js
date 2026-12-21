@@ -13,7 +13,12 @@ import dependabotNudge, {
 } from '../../src/dependabotNudge.js'
 import postNudgeThreads from '../../src/postNudgeThreads.js'
 import { PARENT_EVENT_TYPE, resetMissingScopeWarning } from '../../src/nudgeThread.js'
-import { MOCK_PARENT_TS, withCappedTimers } from '../support/world.js'
+import {
+  MOCK_PARENT_TS,
+  parentTsOf,
+  replyTsFor,
+  withCappedTimers
+} from '../support/world.js'
 
 const ACTION_PATH = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -434,7 +439,12 @@ async function postThreadFor (world, name, mockOpts = {}) {
   const repo = `${world.org}/${name}`
   const alerts = world.alertsByRepo[repo] || []
   const { message, total, critical } = buildRepoMessage({ alerts })
-  world.slackWeb = world.makeMockSlackWeb(mockOpts)
+  // Distinct reply ts values: per-reply reaction assertions tell
+  // the parent post from the alert replies.
+  world.slackWeb = world.makeMockSlackWeb({
+    postMessageTs: [MOCK_PARENT_TS, '1234.5679', '1234.5680', '1234.5681', '1234.5682'],
+    ...mockOpts
+  })
   await world.attempt(() => withCappedTimers(() => postNudgeThreads({
     web: world.slackWeb,
     channelId: 'C001',
@@ -462,17 +472,27 @@ When('posting the nudge thread for {string} with failing reactions', async funct
 Then('the parent is reacted with {string}', function (name) {
   const adds = this.slackWeb.__recorder.find('reactions.add')
     .filter(call => call.params.name === name)
+    .filter(call => call.params.timestamp === parentTsOf(this))
   assert.equal(adds.length, 1,
-    `expected exactly one ${name} reactions.add, got ${adds.length}`)
+    `expected exactly one ${name} reactions.add on the parent, got ${adds.length}`)
   const call = adds[0].params
   assert.equal(call.channel, 'C001', 'the reaction targets the channel')
-  assert.equal(call.timestamp, MOCK_PARENT_TS,
-    'the reaction targets the parent post timestamp')
 })
 
 Then('the parent carries no alert-age reaction', function () {
-  assert.equal(this.slackWeb.__recorder.count('reactions.add'), 0,
-    'expected no reactions.add calls')
+  const adds = this.slackWeb.__recorder.find('reactions.add')
+    .filter(call => call.params.timestamp === parentTsOf(this))
+  assert.equal(adds.length, 0,
+    `expected no reactions.add calls on the parent, got ${adds.length}`)
+})
+
+Then('the reply for {string} carries no reaction', function (pkg) {
+  const ts = replyTsFor(this, pkg)
+  assert.ok(ts, `expected a posted alert reply mentioning \`${pkg}\``)
+  const adds = this.slackWeb.__recorder.find('reactions.add')
+    .filter(call => call.params.timestamp === ts)
+  assert.equal(adds.length, 0,
+    `expected no reactions.add calls on the ${pkg} reply, got ${adds.length}`)
 })
 
 Then('the parent was posted without any mentions', function () {
@@ -515,13 +535,38 @@ Then('posting the nudge thread for {string} after the failed reaction completes'
     'the next repo still posts its cc completion marker')
 })
 
-Given('repo {string} has a dev-dependency alert with severity {string}', function (name, severity) {
-  const key = `${this.org}/${name}`
-  const n = (this.alertsByRepo[key]?.length || 0) + 1
-  this.alertsByRepo[key] = [
-    ...(this.alertsByRepo[key] || []),
-    this.makeDependabotAlert(n, { severity, scope: 'development' })
+// Append one development-scope alert to a repo's alert list. All
+// dev-dependency Givens share this: the next alert number and the
+// append semantics are the same, only the alert options differ.
+const addDevAlert = (world, name, opts = {}) => {
+  const key = `${world.org}/${name}`
+  const n = (world.alertsByRepo[key]?.length || 0) + 1
+  world.alertsByRepo[key] = [
+    ...(world.alertsByRepo[key] || []),
+    world.makeDependabotAlert(n, { ...opts, scope: 'development' })
   ]
+}
+
+Given('repo {string} has a dev-dependency alert with severity {string}', function (name, severity) {
+  addDevAlert(this, name, { severity })
+})
+
+Given('repo {string} has a dev-dependency alert with EPSS {float}', function (name, epss) {
+  addDevAlert(this, name, { severity: 'critical', epss })
+})
+
+Given('repo {string} has a dev-dependency alert with CVE {string}', function (name, cveId) {
+  addDevAlert(this, name, { cveId })
+})
+
+Given('repo {string} has a dev-dependency alert open for {int} days', function (name, days) {
+  // One shared clock for the whole scenario, matching the
+  // runtime 'open for N days' step above.
+  this.clockNow = this.clockNow || new Date()
+  const createdAt = new Date(
+    this.clockNow.getTime() - days * 24 * 60 * 60 * 1000
+  ).toISOString()
+  addDevAlert(this, name, { createdAt })
 })
 
 Given('repo {string} has an alert open for {int} days', function (name, days) {
