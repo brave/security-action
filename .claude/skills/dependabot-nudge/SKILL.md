@@ -68,10 +68,15 @@ Returns an array of `{ repo, message, cc, total, critical, alerts, kevCves }` ob
   up to three reactions. Development-dependency alerts (the
   ones whose reply line carries the `(dev)` marker) never earn
   a reaction: dev dependencies do not ship, so they do not
-  page anyone. Reactions are set at posting time; the
-  daily reconcile clears ones the remaining alerts no longer
-  justify (it never adds or upgrades; a lower age tier stays
-  until the weekly post upgrades it; clearing defers while the
-  thread itself failed to refresh). Needs the
+  page anyone. The reactions are associative: each alert reply
+  carries the same treatment computed from the package group
+  it renders (one reply = one group), so an emoji sits on the
+  vulnerability it describes. Reactions are set at posting
+  time; the daily reconcile clears ones the remaining alerts
+  no longer justify (it never adds or upgrades; a lower age
+  tier stays until the weekly post upgrades it; clearing
+  defers while the thread itself failed to refresh; in notify
+  mode a rewritten or appended reply also gains the reactions
+  its group earns). Needs the
   `reactions:write` Slack scope, and a failed write is logged
   and skipped without breaking the thread.

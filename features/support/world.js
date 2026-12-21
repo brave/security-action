@@ -37,8 +37,8 @@ export class Recorder {
     this.calls = []
   }
 
-  record (method, params) {
-    this.calls.push({ method, params: params ?? {} })
+  record (method, params, meta = {}) {
+    this.calls.push({ method, params: params ?? {}, ...meta })
   }
 
   find (method) {
@@ -69,6 +69,10 @@ export function makeMockSlackWeb ({
   historyPages = null,
   repliesByTs = {},
   postMessageResult = { ts: MOCK_PARENT_TS },
+  // When set, chat.postMessage answers with these ts values in
+  // order (the last repeats), so per-reply reaction assertions
+  // can tell the parent post from the alert replies.
+  postMessageTs = null,
   chatDeleteOk = true,
   chatDeleteFailFor = [],
   reactionsAddFailFor = [],
@@ -76,6 +80,15 @@ export function makeMockSlackWeb ({
   reactionsByTs = {}
 } = {}) {
   const rec = new Recorder()
+  let postIndex = 0
+  const nextPostTs = () => {
+    if (Array.isArray(postMessageTs) && postMessageTs.length > 0) {
+      const ts = postMessageTs[Math.min(postIndex, postMessageTs.length - 1)]
+      postIndex++
+      return ts
+    }
+    return postMessageResult.ts
+  }
   // ts -> Set of reaction names currently on that message,
   // seeded via reactionsByTs and updated by add/remove.
   const reactionState = new Map(
@@ -119,8 +132,9 @@ export function makeMockSlackWeb ({
     },
     chat: {
       postMessage: async (params) => {
-        rec.record('chat.postMessage', params)
-        return { ok: true, ts: postMessageResult.ts }
+        const ts = nextPostTs()
+        rec.record('chat.postMessage', params, { ts })
+        return { ok: true, ts }
       },
       update: async (params) => {
         rec.record('chat.update', params)
@@ -182,6 +196,28 @@ export function makeMockSlackWeb ({
  * reconcile step definitions. Options shape a scenario's alert;
  * defaults render a plain high-severity runtime finding.
  */
+
+// The ts the nudge thread's parent was posted at among the
+// recorded chat.postMessage calls: the first post of the run.
+// Falls back to the shared mock ts for fixtures without posts.
+export function parentTsOf (world) {
+  const first = world.slackWeb?.__recorder?.find('chat.postMessage')[0]
+  return first?.ts || MOCK_PARENT_TS
+}
+
+// The ts of the alert reply that renders `pkg`'s findings chunk:
+// the recorded postMessage whose blocks mention the package.
+// Returns null when no such reply was posted.
+export function replyTsFor (world, pkg) {
+  const post = world.slackWeb?.__recorder
+    ?.find('chat.postMessage')
+    .find(call =>
+      call.params?.metadata?.event_payload?.kind === 'alerts' &&
+      JSON.stringify(call.params?.blocks || call.params?.text || '')
+        .includes(`\`${pkg}\``))
+  return post?.ts || null
+}
+
 export function makeDependabotAlert (n, {
   repo = 'brave/foo',
   severity = 'high',

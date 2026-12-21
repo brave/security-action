@@ -17,6 +17,7 @@
 import {
   buildRepoMessage,
   buildParentBlocks,
+  groupAlerts,
   parentCcLine
 } from './dependabotNudge.js'
 import {
@@ -33,6 +34,7 @@ import {
   nudgeReplyBlocks,
   postAlertReply,
   postCcReply,
+  postMessageReactions,
   removeParentReactions
 } from './nudgeThread.js'
 import {
@@ -121,6 +123,73 @@ async function deleteThread ({
   return { touched, ok: true }
 }
 
+// Keep one alert reply's reactions in sync with the package
+// group it now renders. The reply is associative: its emoji
+// describe the findings in that reply, so a rewritten reply
+// must not keep reactions its new alerts no longer earn.
+// Removals mirror the parent's downgrade-only rule (a lower
+// age tier stays until the weekly post re-sets it; an unknown
+// KEV catalog keeps a boom the alerts could justify), while a
+// notify-mode refresh also adds the reactions the group
+// earns — already_reacted counts as success. Silent runs
+// never add: replies that grew wait for the weekly nudge.
+// Best-effort like every reaction write: a failed read
+// defers the sync to the next daily run.
+async function syncReplyReactions ({
+  web, channelId, ts, group, silent, now, kevCves, debug
+}) {
+  const kev = kevCves instanceof Set ? kevCves : new Set()
+  const expected = [
+    ageReactionForAlerts(group, now || undefined),
+    criticalReactionForAlerts(group),
+    exploitedReactionForAlerts(group, kev)
+  ].filter(Boolean)
+  // An unknown catalog is not an empty one: when the KEV feed
+  // could not be fetched, a boom the alerts could justify must
+  // stay — clearing retries on the next daily run.
+  const kevUnknown = !(kevCves instanceof Set) &&
+    group.some(a => a?.security_advisory?.cve_id || a?.cve_id)
+  const justified = name =>
+    expected.includes(name) ||
+    (name === BOOM_REACTION && kevUnknown)
+
+  let present = []
+  try {
+    const res = await web.reactions.get({
+      channel: channelId, timestamp: ts
+    })
+    // Mocks and raw clients may answer ok:false without
+    // throwing: a failed read must not look like "no
+    // reactions" and strip every reply reaction.
+    present = res?.ok === false
+      ? []
+      : (res?.message?.reactions || []).map(r => r.name)
+  } catch (err) {
+    console.error(
+      `refresh: failed to read reactions on ts=${ts}: ` +
+      (err?.data?.error || err?.message)
+    )
+    return
+  }
+
+  const candidates = [
+    ...AGE_REACTIONS.map(tier => tier.name),
+    CRITICAL_REACTION,
+    BOOM_REACTION
+  ]
+  const stale = candidates.filter(name =>
+    present.includes(name) && !justified(name))
+  if (stale.length > 0) {
+    await removeParentReactions(web, channelId, ts, stale, { debug, pace: true })
+  }
+  if (!silent) {
+    await postMessageReactions(
+      web, channelId, ts, group,
+      { now: now || undefined, debug, kevCves: kev, afterEach: () => pace() }
+    )
+  }
+}
+
 // Refresh one repo's thread against its current alerts.
 //
 // @param {object} opts
@@ -191,6 +260,9 @@ export default async function refreshNudgeThread ({
   const { message, total, critical } =
     buildRepoMessage({ alerts })
   let chunks = chunkNudgeMessage(message)
+  // One chunk per package group: the reply at index i renders
+  // groups[i], so the reply's reactions come from that group.
+  const groups = groupAlerts(alerts)
 
   // No alerts left: tear the thread down, or zero the parent
   // when its discussion has to stay.
@@ -246,27 +318,39 @@ export default async function refreshNudgeThread ({
   let touched = 0
   let ok = true
 
-  // Rewrite the detail replies that are still needed.
+  // Rewrite the detail replies that are still needed, then keep
+  // each reply's reactions in sync with the group it renders.
   for (let i = 0; i < chunks.length && i < details.length; i++) {
     try {
       const blocks = await nudgeReplyBlocks(chunks[i])
 
-      // Nothing changed for this reply: leave it as it is.
+      // Nothing changed for this reply: leave the blocks as
+      // they are — the reaction sync below still runs, since
+      // reactions can drift even when the content does not.
       if (
-        blocksSignature(blocks) ===
+        blocksSignature(blocks) !==
         blocksSignature(details[i].blocks)
       ) {
-        continue
+        await web.chat.update({
+          channel: channelId,
+          ts: details[i].ts,
+          text: 'dependabot alert',
+          blocks
+        })
+        touched++
+        await pace()
       }
 
-      await web.chat.update({
-        channel: channelId,
+      await syncReplyReactions({
+        web,
+        channelId,
         ts: details[i].ts,
-        text: 'dependabot alert',
-        blocks
+        group: groups[i] || [],
+        silent,
+        now,
+        kevCves,
+        debug
       })
-      touched++
-      await pace()
     } catch (err) {
       ok = false
       console.error(
@@ -281,13 +365,26 @@ export default async function refreshNudgeThread ({
   // is hidden behind a count that claims otherwise. A silent
   // refresh never reaches this loop for a completed thread:
   // its visible chunks are capped at the existing replies.
+  // An appended reply is associative too: it carries the
+  // reactions its own package group earns.
   for (let i = details.length; i < chunks.length; i++) {
     try {
-      await postAlertReply(
+      const reply = await postAlertReply(
         web, channelId, parent.ts, chunks[i], repoFullName
       )
       touched++
       await pace()
+      if (reply?.ts && groups[i]) {
+        await postMessageReactions(
+          web, channelId, reply.ts, groups[i],
+          {
+            now: now || undefined,
+            debug,
+            kevCves: kevCves instanceof Set ? kevCves : new Set(),
+            afterEach: () => pace()
+          }
+        )
+      }
     } catch (err) {
       ok = false
       console.error(

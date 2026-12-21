@@ -19,13 +19,13 @@
 // stays recoverable on the next run instead of being
 // permanently marked complete.
 
-import { buildParentBlocks } from './dependabotNudge.js'
+import { buildParentBlocks, groupAlerts } from './dependabotNudge.js'
 import refreshNudgeThread from './refreshNudgeThread.js'
 import {
   findRepoParent,
   postAlertReply,
   postCcReply,
-  postParentReactions,
+  postMessageReactions,
   PARENT_EVENT_TYPE
 } from './nudgeThread.js'
 import {
@@ -136,11 +136,34 @@ export default async function postNudgeThreads ({
       }
       await pace()
 
+      // A message may carry its own KEV catalog (the nudge
+      // entrypoint fetches once and stamps every message); fall
+      // back to the run-level option otherwise. Both the parent
+      // and the alert replies react from this catalog.
+      const nudgeKev = msgKev instanceof Set ? msgKev : kevCves
+
       // One reply per alert; none of them mention anyone, so
-      // the thread stays at a single notification.
-      for (const chunk of chunkNudgeMessage(message)) {
-        await postAlertReply(web, channelId, parentTs, chunk, repo)
+      // the thread stays at a single notification. Each reply
+      // is associative: it renders one package group and
+      // carries that group's own reactions.
+      const groups = groupAlerts(alerts)
+      const chunks = chunkNudgeMessage(message)
+      for (let i = 0; i < chunks.length; i++) {
+        const reply = await postAlertReply(
+          web, channelId, parentTs, chunks[i], repo
+        )
         await pace()
+        // The reply's group reactions are best-effort the same
+        // way the parent's are: a failed write is logged and
+        // never blocks the cc reply or the next repo. The
+        // per-add afterEach pace already separates the last
+        // reaction write from the next repo's first write.
+        if (reply?.ts && groups[i]) {
+          await postMessageReactions(
+            web, channelId, reply.ts, groups[i],
+            { now: now || undefined, debug, kevCves: nudgeKev, afterEach: () => pace() }
+          )
+        }
       }
 
       // The parent is finalized before the cc reply: the
@@ -179,13 +202,9 @@ export default async function postNudgeThreads ({
       // thread, or the next repo. The daily reconcile only
       // clears what the remaining alerts no longer justify, so
       // the tier set here holds until next week's thread.
-      // A message may carry its own KEV catalog (the nudge
-      // entrypoint fetches once and stamps every message);
-      // fall back to the run-level option otherwise.
-      const nudgeKev = msgKev instanceof Set ? msgKev : kevCves
       // The per-add afterEach pace already separates the last
       // reaction write from the next repo's first write.
-      await postParentReactions(
+      await postMessageReactions(
         web, channelId, parentTs, alerts,
         { now: now || undefined, debug, kevCves: nudgeKev, afterEach: () => pace() }
       )

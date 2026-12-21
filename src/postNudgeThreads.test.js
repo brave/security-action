@@ -67,6 +67,7 @@ function buildMockWeb ({
   // reaction here must not suppress reactions in later tests.
   resetMissingScopeWarning()
   const calls = { posted: [], updated: [], reacted: [], unreacted: [], sequence: [] }
+  let replySeq = 0
   const web = {
     chat: {
       postMessage: async (p) => {
@@ -74,7 +75,9 @@ function buildMockWeb ({
         calls.sequence.push(
           `post:${p.metadata?.event_payload?.kind || 'parent'}`
         )
-        return { ok: true, ts: p.thread_ts ? '201.1' : PARENT_TS }
+        // Each thread reply gets its own ts so per-reply
+        // reaction assertions can tell the replies apart.
+        return { ok: true, ts: p.thread_ts ? `201.${++replySeq}` : PARENT_TS }
       },
       update: async (p) => {
         if (updateFail.includes(p.ts)) throw new Error('update failed')
@@ -340,16 +343,21 @@ console.log('  postNudgeThreads: adopts a parent from a concurrent run')
     weekId: '2026-W34'
   })
 
-  assert.equal(calls.reacted.length, 1, 'exactly one reaction per new thread')
-  assert.equal(calls.reacted[0].name, 'exclamation')
-  assert.equal(calls.reacted[0].channel, 'C001')
-  assert.equal(
-    calls.reacted[0].timestamp, PARENT_TS,
-    'The reaction marks the parent post'
+  // Parent plus one per reply: every runtime alert is 30 days.
+  assert.equal(calls.reacted.length, alerts.length + 1)
+  const parentAdd = calls.reacted.find(r => r.timestamp === PARENT_TS)
+  assert.ok(parentAdd, 'the parent reaction is present')
+  assert.equal(parentAdd.name, 'exclamation')
+  assert.equal(parentAdd.channel, 'C001')
+  assert.ok(
+    calls.reacted.filter(r => r.timestamp !== PARENT_TS)
+      .every(r => r.name === 'exclamation'),
+    'each reply reacts exclamation from its own group'
   )
   assert.ok(
-    calls.sequence.indexOf('post:cc') < calls.sequence.indexOf('react:exclamation'),
-    'The reaction follows the cc completion marker'
+    calls.sequence.indexOf('post:cc') <
+      calls.sequence.lastIndexOf('react:exclamation'),
+    'The parent reaction follows the cc completion marker'
   )
   assert.equal(
     calls.sequence[calls.sequence.length - 1], 'react:exclamation'
@@ -374,8 +382,11 @@ console.log('  postNudgeThreads: old alert reacts exclamation on the parent')
     weekId: '2026-W34'
   })
 
-  assert.equal(calls.reacted.length, 1)
-  assert.equal(calls.reacted[0].name, 'bangbang')
+  assert.equal(calls.reacted.length, alerts.length + 1)
+  assert.ok(
+    calls.reacted.every(r => r.name === 'bangbang'),
+    'parent and replies all react bangbang'
+  )
 }
 console.log('  postNudgeThreads: bangbang past 6 weeks')
 
@@ -390,8 +401,9 @@ console.log('  postNudgeThreads: bangbang past 6 weeks')
 }
 console.log('  postNudgeThreads: no reaction for fresh alerts')
 
-// Test: the refresh path never touches the reaction, even
-// when the alerts are old
+// Test: the refresh path appends alerts added since the thread
+// was created, and the appended replies carry their own
+// group's reactions (notify mode)
 {
   const parent = { ...parentMessage(), reply_count: 1 }
   const { web, calls } = buildMockWeb({
@@ -412,12 +424,23 @@ console.log('  postNudgeThreads: no reaction for fresh alerts')
     weekId: '2026-W34'
   })
 
+  // The parent keeps its reactions (only posting sets them);
+  // each appended reply reacts from its own group.
   assert.equal(
-    calls.reacted.length, 0,
-    'Reactions are set at posting time only'
+    calls.reacted.filter(r => r.timestamp === PARENT_TS).length, 0,
+    'Reactions on the parent are set at posting time only'
+  )
+  assert.deepEqual(
+    calls.reacted.map(r => r.name),
+    ['bangbang', 'bangbang', 'bangbang'],
+    'each appended reply carries its group age reaction'
+  )
+  assert.ok(
+    calls.reacted.every(r => r.timestamp.startsWith('201.') && r.timestamp !== PARENT_TS),
+    'the reactions land on the appended replies'
   )
 }
-console.log('  postNudgeThreads: refresh path never reacts')
+console.log('  postNudgeThreads: refresh appends replies that react')
 
 // Test: a failed reaction write does not block the thread; the
 // cc completion marker still landed
@@ -447,6 +470,14 @@ console.log('  postNudgeThreads: refresh path never reacts')
       calls.sequence.indexOf('react:exclamation') >= 0,
     'Both the cc marker and the reaction attempt happened'
   )
+  // The failing reaction belongs to the first alert reply: the
+  // reply reactions run before the cc completion marker.
+  assert.equal(
+    calls.reacted[0].timestamp.startsWith('201.') &&
+      calls.reacted[0].timestamp !== PARENT_TS,
+    true,
+    'the failed reaction was a reply reaction'
+  )
 }
 console.log('  postNudgeThreads: failed reaction does not break the thread')
 
@@ -468,12 +499,21 @@ console.log('  postNudgeThreads: failed reaction does not break the thread')
     weekId: '2026-W34'
   })
 
-  assert.equal(calls.reacted.length, 1)
-  assert.equal(calls.reacted[0].name, 'fire')
-  assert.equal(calls.reacted[0].timestamp, PARENT_TS)
+  // The parent reacts fire after the cc marker; each alert
+  // reply reacts fire from its own critical group.
+  assert.equal(calls.reacted.length, alerts.length + 1)
+  const parentFire = calls.reacted.find(r => r.timestamp === PARENT_TS)
+  assert.ok(parentFire, 'the parent reacts fire')
+  assert.equal(parentFire.name, 'fire')
   assert.ok(
-    calls.sequence.indexOf('post:cc') < calls.sequence.indexOf('react:fire'),
-    'The fire reaction follows the cc completion marker'
+    calls.sequence.indexOf('post:cc') <
+      calls.sequence.lastIndexOf('react:fire'),
+    'The parent fire reaction follows the cc completion marker'
+  )
+  assert.deepEqual(
+    calls.reacted.filter(r => r.timestamp !== PARENT_TS).map(r => r.name),
+    ['fire', 'fire', 'fire'],
+    'each reply reacts fire from its own group'
   )
 }
 console.log('  postNudgeThreads: critical alert reacts fire')
@@ -497,8 +537,10 @@ console.log('  postNudgeThreads: critical alert reacts fire')
     weekId: '2026-W34'
   })
 
+  // Parent plus every reply: all runtime criticals aged 50d.
   assert.deepEqual(
-    calls.reacted.map(r => r.name).sort(), ['bangbang', 'fire']
+    calls.reacted.map(r => r.name).sort(),
+    ['bangbang', 'bangbang', 'bangbang', 'bangbang', 'fire', 'fire', 'fire', 'fire']
   )
   // The posting path only adds; it never removes.
   assert.equal(calls.unreacted.length, 0)
@@ -526,14 +568,51 @@ console.log('  postNudgeThreads: old critical alert reacts bangbang and fire')
     kevCves: new Set(['CVE-2026-0001'])
   })
 
+  // Parent plus every reply: one KEV-listed advisory each.
   assert.deepEqual(
-    calls.reacted.map(r => r.name).sort(), ['boom']
+    calls.reacted.map(r => r.name).sort(), ['boom', 'boom', 'boom', 'boom']
   )
   assert.ok(
-    calls.sequence.indexOf('post:cc') < calls.sequence.indexOf('react:boom'),
-    'The boom reaction follows the cc completion marker'
+    calls.sequence.indexOf('post:cc') <
+      calls.sequence.lastIndexOf('react:boom'),
+    'The parent boom reaction follows the cc completion marker'
   )
 }
 console.log('  postNudgeThreads: KEV set drives the boom reaction')
+
+// Test: each reply's reactions come from its own package
+// group, not from the repo's whole alert list
+{
+  const { web, calls } = buildMockWeb()
+  const mixed = [
+    { ...alerts[0], created_at: new Date(Date.now() - 50 * 24 * 60 * 60 * 1000).toISOString() },
+    { ...alerts[1], severity: 'critical', security_advisory: { ...(alerts[1].security_advisory || {}), severity: 'critical' } },
+    alerts[2]
+  ]
+  const { message: m, total: t, critical: c } =
+    buildRepoMessage({ alerts: mixed })
+  await postNudgeThreads({
+    web,
+    channelId: 'C001',
+    messages: [],
+    nudges: [{ repo: 'brave/foo', message: m, cc: ccText, total: t, critical: c, alerts: mixed }],
+    weekId: '2026-W34'
+  })
+
+  const replyAdds = calls.reacted.filter(r => r.timestamp !== PARENT_TS)
+  // Reply 1 (pkg-1, 50 days): bangbang only — the critical
+  // alert lives in another reply. Reply 2 (pkg-2): fire only.
+  // Reply 3 (pkg-3): nothing — fresh high-severity runtime.
+  assert.deepEqual(
+    replyAdds.map(r => `${r.timestamp}:${r.name}`),
+    ['201.1:bangbang', '201.2:fire']
+  )
+  // The parent sees all alerts: bangbang + fire.
+  assert.deepEqual(
+    calls.reacted.filter(r => r.timestamp === PARENT_TS).map(r => r.name).sort(),
+    ['bangbang', 'fire']
+  )
+}
+console.log('  postNudgeThreads: per-reply reactions use the reply group')
 
 console.log('\n✅ All postNudgeThreads tests passed!')

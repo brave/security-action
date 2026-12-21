@@ -449,3 +449,20 @@ Feature: Dependabot nudge
     And repo "foo" has a dev-dependency alert with severity "critical"
     When posting the nudge thread for "foo"
     Then the parent is reacted with "bangbang"
+
+  Scenario: Each alert reply carries the reactions its own alert earns
+    Given the repository "brave/foo"
+    And repo "foo" has an alert open for 50 days
+    And repo "foo" has an alert with severity "critical"
+    When posting the nudge thread for "foo"
+    Then the reply for "pkg-1" is reacted with "bangbang"
+    And the reply for "pkg-2" is reacted with "fire"
+
+  Scenario: A dev-only reply carries no reaction beside a runtime one
+    Given the repository "brave/foo"
+    And repo "foo" has an alert with severity "critical"
+    And repo "foo" has a dev-dependency alert with severity "critical"
+    When posting the nudge thread for "foo"
+    Then the parent is reacted with "fire"
+    And the reply for "pkg-1" is reacted with "fire"
+    And the reply for "pkg-2" carries no reaction
