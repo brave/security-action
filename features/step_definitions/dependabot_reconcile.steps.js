@@ -113,24 +113,28 @@ Given('the repo {string} has a critical alert open for {int} days', function (re
   this.reconcileAlerts = [makeAlert(this, 1, { severity: 'critical', createdAt })]
 })
 
+// Append one development-scope alert to the reconcile alert list,
+// mirroring the dev-dependency Givens of the nudge steps: the next
+// alert number and the append semantics are shared, only the alert
+// options differ.
+const addDevAlert = (world, opts = {}) => {
+  const n = (world.reconcileAlerts?.length || 0) + 1
+  world.reconcileAlerts = [
+    ...(world.reconcileAlerts || []),
+    makeAlert(world, n, { ...opts, scope: 'development' })
+  ]
+}
+
 Given('the repo {string} has a dev-dependency alert with severity {string}', function (repo, severity) {
   assert.equal(repo, REPO)
   this.reconcileRepo = repo
-  const n = (this.reconcileAlerts?.length || 0) + 1
-  this.reconcileAlerts = [
-    ...(this.reconcileAlerts || []),
-    makeAlert(this, n, { severity, scope: 'development' })
-  ]
+  addDevAlert(this, { severity })
 })
 
 Given('the repo {string} has a dev-dependency alert with EPSS {float}', function (repo, epss) {
   assert.equal(repo, REPO)
   this.reconcileRepo = repo
-  const n = (this.reconcileAlerts?.length || 0) + 1
-  this.reconcileAlerts = [
-    ...(this.reconcileAlerts || []),
-    makeAlert(this, n, { severity: 'critical', epss, scope: 'development' })
-  ]
+  addDevAlert(this, { severity: 'critical', epss })
 })
 
 Given('the repo {string} has a dev-dependency alert open for {int} days', function (repo, days) {
@@ -142,11 +146,7 @@ Given('the repo {string} has a dev-dependency alert open for {int} days', functi
     new Date(this.reconcileNow).getTime() - days * 24 * 60 * 60 * 1000
   ).toISOString()
   this.reconcileRepo = repo
-  const n = (this.reconcileAlerts?.length || 0) + 1
-  this.reconcileAlerts = [
-    ...(this.reconcileAlerts || []),
-    makeAlert(this, n, { scope: 'development', createdAt })
-  ]
+  addDevAlert(this, { createdAt })
 })
 
 Then('the {string} reaction is cleared from the parent', function (name) {

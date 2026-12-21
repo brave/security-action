@@ -300,18 +300,18 @@ const devScopedAlert = (extra = {}) => ({
 }
 console.log('  isDevScopedAlert: explicit development scope only')
 
-// Test: runtimeAlerts drops dev alerts, keeps everything else
+// Test: runtimeAlerts drops dev alerts and unusable entries
 {
   const runtime = { dependency: { scope: 'runtime' } }
   const unknown = { number: 2 }
   assert.deepEqual(
     runtimeAlerts([devScopedAlert(), runtime, unknown, null]),
-    [runtime, unknown, null]
+    [runtime, unknown]
   )
   assert.deepEqual(runtimeAlerts(null), [])
   assert.deepEqual(runtimeAlerts(undefined), [])
 }
-console.log('  runtimeAlerts: dev alerts filtered, missing scope counts as runtime')
+console.log('  runtimeAlerts: dev and unusable entries dropped, missing scope counts as runtime')
 
 // Test: dev alerts earn no age reaction
 {

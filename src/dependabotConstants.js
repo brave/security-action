@@ -100,11 +100,13 @@ export function isDevScopedAlert (alert) {
   return alert?.dependency?.scope === 'development'
 }
 
-// The alerts reactions are computed from: everything that is not
-// explicitly development. A missing scope counts as runtime, so a
-// half-shaped alert must not slip out of the reaction logic.
+// The alerts reactions are computed from: usable entries that are
+// not explicitly development. A missing scope counts as runtime, so
+// a half-shaped alert must not slip out of the reaction logic;
+// null and other unusable entries drop instead of needing a guard
+// in every consumer.
 export function runtimeAlerts (alerts) {
-  return (alerts || []).filter(a => !isDevScopedAlert(a))
+  return (alerts || []).filter(a => a && !isDevScopedAlert(a))
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -120,10 +122,8 @@ export function ageReactionForAlerts (alerts, now = new Date()) {
   if (!Number.isFinite(t)) return null
   let oldest = null
   for (const a of runtimeAlerts(alerts)) {
-    // null and undefined are both unusable (new Date(null)
-    // would wrongly parse as the 1970 epoch).
-    const raw = a ? a.created_at : null
-    const c = raw == null ? NaN : new Date(raw).getTime()
+    // A null created_at would wrongly parse as the 1970 epoch.
+    const c = a.created_at == null ? NaN : new Date(a.created_at).getTime()
     if (!Number.isFinite(c)) continue
     if (oldest === null || c < oldest) oldest = c
   }
@@ -139,14 +139,11 @@ export function ageReactionForAlerts (alerts, now = new Date()) {
 // react. Reads the same severity field the nudge scanner does:
 // the advisory severity, falling back to a top-level one.
 export function criticalReactionForAlerts (alerts) {
-  for (const a of runtimeAlerts(alerts)) {
-    if (!a) continue
-    if (Severity[a.security_advisory?.severity || a.severity] ===
-      Severity.critical) {
-      return CRITICAL_REACTION
-    }
-  }
-  return null
+  const critical = runtimeAlerts(alerts).some(a =>
+    Severity[a.security_advisory?.severity || a.severity] ===
+    Severity.critical
+  )
+  return critical ? CRITICAL_REACTION : null
 }
 
 // Reaction emoji name when any of the repo's open runtime alerts
@@ -163,15 +160,12 @@ export function exploitedReactionForAlerts (alerts, kevCves = new Set()) {
   // Explicit null/undefined from a half-wired caller must not
   // crash the per-repo catch after the thread was posted.
   const kev = kevCves instanceof Set ? kevCves : new Set()
-  for (const a of runtimeAlerts(alerts)) {
-    if (!a) continue
+  const exploited = runtimeAlerts(alerts).some(a => {
     const advisory = a.security_advisory || {}
     const cve = advisory.cve_id || a.cve_id
-    if (cve && kev.has(cve)) return BOOM_REACTION
+    if (cve && kev.has(cve)) return true
     const epss = advisory.epss?.percentage
-    if (typeof epss === 'number' && epss >= EPSS_BOOM_THRESHOLD) {
-      return BOOM_REACTION
-    }
-  }
-  return null
+    return typeof epss === 'number' && epss >= EPSS_BOOM_THRESHOLD
+  })
+  return exploited ? BOOM_REACTION : null
 }

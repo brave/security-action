@@ -515,46 +515,38 @@ Then('posting the nudge thread for {string} after the failed reaction completes'
     'the next repo still posts its cc completion marker')
 })
 
-Given('repo {string} has a dev-dependency alert with severity {string}', function (name, severity) {
-  const key = `${this.org}/${name}`
-  const n = (this.alertsByRepo[key]?.length || 0) + 1
-  this.alertsByRepo[key] = [
-    ...(this.alertsByRepo[key] || []),
-    this.makeDependabotAlert(n, { severity, scope: 'development' })
+// Append one development-scope alert to a repo's alert list. All
+// dev-dependency Givens share this: the next alert number and the
+// append semantics are the same, only the alert options differ.
+const addDevAlert = (world, name, opts = {}) => {
+  const key = `${world.org}/${name}`
+  const n = (world.alertsByRepo[key]?.length || 0) + 1
+  world.alertsByRepo[key] = [
+    ...(world.alertsByRepo[key] || []),
+    world.makeDependabotAlert(n, { ...opts, scope: 'development' })
   ]
+}
+
+Given('repo {string} has a dev-dependency alert with severity {string}', function (name, severity) {
+  addDevAlert(this, name, { severity })
 })
 
 Given('repo {string} has a dev-dependency alert with EPSS {float}', function (name, epss) {
-  const key = `${this.org}/${name}`
-  const n = (this.alertsByRepo[key]?.length || 0) + 1
-  this.alertsByRepo[key] = [
-    ...(this.alertsByRepo[key] || []),
-    this.makeDependabotAlert(n, { severity: 'critical', epss, scope: 'development' })
-  ]
+  addDevAlert(this, name, { severity: 'critical', epss })
 })
 
 Given('repo {string} has a dev-dependency alert with CVE {string}', function (name, cveId) {
-  const key = `${this.org}/${name}`
-  const n = (this.alertsByRepo[key]?.length || 0) + 1
-  this.alertsByRepo[key] = [
-    ...(this.alertsByRepo[key] || []),
-    this.makeDependabotAlert(n, { cveId, scope: 'development' })
-  ]
+  addDevAlert(this, name, { cveId })
 })
 
 Given('repo {string} has a dev-dependency alert open for {int} days', function (name, days) {
-  const key = `${this.org}/${name}`
-  const n = (this.alertsByRepo[key]?.length || 0) + 1
   // One shared clock for the whole scenario, matching the
   // runtime 'open for N days' step above.
   this.clockNow = this.clockNow || new Date()
   const createdAt = new Date(
     this.clockNow.getTime() - days * 24 * 60 * 60 * 1000
   ).toISOString()
-  this.alertsByRepo[key] = [
-    ...(this.alertsByRepo[key] || []),
-    this.makeDependabotAlert(n, { createdAt, scope: 'development' })
-  ]
+  addDevAlert(this, name, { createdAt })
 })
 
 Given('repo {string} has an alert open for {int} days', function (name, days) {
